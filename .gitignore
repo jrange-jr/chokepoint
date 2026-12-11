@@ -1,0 +1,29 @@
+node_modules/
+.next/
+*.jsonl
+*.zst
+stl-hackathon-2026-grid-starter/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/workspace.xml
+.idea/caches/
+.vercel/
+qa.mjs
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Internal agent control & verification logs (never push to public GitHub)
+AGENTS.md
+PLAYBOOK.md
+PROGRESS_LOG.md
+VERIFICATION_REPORT.md
+READY_TO_SUBMIT.md
+next-env.d.ts
+tsconfig.tsbuildinfo

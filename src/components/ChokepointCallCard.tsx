@@ -1,0 +1,351 @@
+import type { CompProfileSummary, DuoFracture, SolverCandidate } from "@/engine/types";
+import { ChampionAvatar } from "./ChampionAvatar";
+
+interface ChokepointCallCardProps {
+  candidates: readonly SolverCandidate[];
+  selectedRank: 1 | 2 | 3;
+  hoveredRank: 1 | 2 | 3 | null;
+  duoFractures: readonly DuoFracture[];
+  lockedCompProfile: CompProfileSummary;
+  c9WinPct: number;
+  isLiveMatch: boolean;
+  isBlankOpeningBoard?: boolean;
+  gameNumber: number;
+  currentGamePickCount: number;
+  canPreviewBranchBBans: boolean;
+  isPreviewingBranchBBans: boolean;
+  onAdvanceLiveGame: () => void;
+  onReopenPhase2: () => void;
+  onPreviewBranchBBans: (targets: readonly string[]) => void;
+  onExitBranchBBans: () => void;
+  onHoverRank: (rank: 1 | 2 | 3 | null) => void;
+  onSelectRank: (rank: 1 | 2 | 3) => void;
+  onLockCandidate: (cand: SolverCandidate) => void;
+}
+
+export function ChokepointCallCard({
+  candidates,
+  selectedRank,
+  hoveredRank,
+  duoFractures,
+  lockedCompProfile,
+  c9WinPct,
+  isLiveMatch,
+  isBlankOpeningBoard = false,
+  gameNumber,
+  currentGamePickCount,
+  canPreviewBranchBBans,
+  isPreviewingBranchBBans,
+  onAdvanceLiveGame,
+  onReopenPhase2,
+  onPreviewBranchBBans,
+  onExitBranchBBans,
+  onHoverRank,
+  onSelectRank,
+  onLockCandidate,
+}: ChokepointCallCardProps) {
+  const activeRank = hoveredRank ?? selectedRank;
+  const active = candidates.find((c) => c.rank === activeRank) ?? candidates[0];
+  const primaryFracture = duoFractures[0];
+
+  if (isBlankOpeningBoard && candidates.length > 0) {
+    return (
+      <section
+        aria-label="CHOKEPOINT Opening Draft Ready"
+        className="flex flex-col justify-between rounded-lg border border-[#262C36] bg-[#171B22] p-3"
+      >
+        <div className="border-b border-[#262C36] pb-2">
+          <span className="inline-block rounded border border-[#388BFD]/35 bg-[#388BFD]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#388BFD]">
+            OPENING DRAFT READY · PRO META BLIND BASELINE
+          </span>
+          <p className="mt-1.5 text-xs text-[#ECEFF4]">
+            Click any Ban or Pick slot (yours or the opponent&apos;s) to start drafting live—or open with a top pro blind pick below.
+          </p>
+        </div>
+
+        <div className="mt-2.5 space-y-1.5">
+          {candidates.slice(0, 3).map((cand) => (
+            <div
+              key={cand.champ}
+              onMouseEnter={() => onHoverRank(cand.rank)}
+              onMouseLeave={() => onHoverRank(null)}
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#262C36] bg-[#0F1217] px-2.5 py-2 hover:border-[#388BFD]/60 transition-colors"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ChampionAvatar name={cand.champ} role={cand.role} size="sm" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-[#ECEFF4]">
+                      #{cand.rank} {cand.champ}
+                    </span>
+                    <span className="text-[11px] text-[#9AA4B2]">
+                      {cand.role}
+                      {cand.isFlex ? " · FLEX" : ""} · {cand.subtitle}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#9AA4B2]">
+                    {cand.winProbPct.toFixed(1)}% projected · {cand.hits}/{cand.sampleN}W
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onLockCandidate(cand)}
+                className="rounded bg-[#388BFD] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#2F7AE5] transition-colors"
+              >
+                Apply
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (!active) {
+    return (
+      <section
+        aria-label="CHOKEPOINT Draft Call"
+        className="rounded-lg border border-[#262C36] bg-[#171B22] p-3 text-xs text-[#9AA4B2]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#262C36] pb-2">
+          <div>
+            <span className="rounded bg-[#10B981]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#34D399]">
+              DRAFT COMPLETE · {lockedCompProfile.totalPicked}/5 LOCKED
+            </span>
+            <h3 className="mt-1 text-base font-bold text-[#ECEFF4]">
+              All Pick Slots Locked · Projected Win Rate {c9WinPct.toFixed(1)}%
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onReopenPhase2}
+              className="rounded border border-[#262C36] bg-[#0F1217] px-2.5 py-1.5 text-xs font-medium text-[#ECEFF4] hover:border-[#388BFD]"
+            >
+              Reopen Phase-2 Picks (4–5)
+            </button>
+            {isLiveMatch && gameNumber < 5 && currentGamePickCount > 0 ? (
+              <button
+                type="button"
+                onClick={onAdvanceLiveGame}
+                className="rounded bg-[#10B981] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-[#34D399]"
+              >
+                Next Game (Burn {currentGamePickCount} Picks) →
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-0.5 text-[11px] font-medium text-[#ECEFF4]">
+            Comp Profile (Locked {lockedCompProfile.totalPicked}/5): {lockedCompProfile.adCount} AD ·{" "}
+            {lockedCompProfile.apCount} AP
+            {lockedCompProfile.mixedCount > 0 ? ` · ${lockedCompProfile.mixedCount} Mix` : ""} ·{" "}
+            {lockedCompProfile.frontlineCount} Frontline
+          </span>
+          {lockedCompProfile.warning ? (
+            <span className="rounded border border-[#F59E0B]/45 bg-[#F59E0B]/15 px-2 py-0.5 text-[11px] font-semibold text-[#F59E0B]">
+              {lockedCompProfile.warning}
+            </span>
+          ) : null}
+          {primaryFracture ? (
+            <span className="text-[11px] font-medium text-[#388BFD]">{primaryFracture.note}</span>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
+
+  const riskBadgeClass =
+    active.holdRisk?.kind === "P2_BAN_RISK"
+      ? active.holdRisk.tier === "LOW"
+        ? "border-[#10B981]/40 bg-[#10B981]/15 text-[#34D399]"
+        : active.holdRisk.tier === "MODERATE"
+        ? "border-[#C8AA6E]/45 bg-[#C8AA6E]/15 text-[#C8AA6E]"
+        : "border-[#F59E0B]/45 bg-[#F59E0B]/15 text-[#F59E0B]"
+      : "border-[#F59E0B]/45 bg-[#F59E0B]/15 text-[#F59E0B]";
+
+  return (
+    <section
+      aria-label="CHOKEPOINT Draft Call"
+      className="flex flex-col justify-between rounded-lg border border-[#262C36] bg-[#171B22] p-3"
+    >
+      <div>
+        {/* Primary Call Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#262C36] pb-2">
+          <div className="flex items-center gap-2.5">
+            <ChampionAvatar name={active.champ} role={active.role} size="lg" />
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded bg-[#C8AA6E]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#C8AA6E]">
+                  #{active.rank} CHOKEPOINT CALL
+                </span>
+                <span className="text-xs font-medium text-[#9AA4B2]">
+                  {active.role}
+                  {active.isFlex ? " · FLEX" : ""} · {active.subtitle}
+                </span>
+                {active.scrimAdjusted ? (
+                  <span className="rounded bg-[#388BFD]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#388BFD]">
+                    SCRIM-HOT
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                <h3 className="text-lg font-bold text-[#ECEFF4]">Lock {active.champ}</h3>
+                <span className="text-sm font-semibold text-[#388BFD]">
+                  {active.winProbPct.toFixed(1)}%
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                    active.winDeltaPct >= 0
+                      ? "bg-[#10B981]/15 text-[#34D399]"
+                      : "bg-[#E84057]/15 text-[#F87171]"
+                  }`}
+                >
+                  {active.winDeltaPct >= 0 ? "+" : ""}
+                  {active.winDeltaPct.toFixed(1)}% impact
+                </span>
+                <span className="text-[11px] text-[#9AA4B2]">
+                  After #{active.rank} Call: {active.safeFloorPct.toFixed(1)}%–
+                  {active.punishCeilingPct.toFixed(1)}%
+                </span>
+                {active.holdRisk ? (
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${riskBadgeClass}`}
+                  >
+                    {active.holdRisk.label}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-[#9AA4B2]">
+              {active.hits}/{active.sampleN}W
+              {active.isSmallSampleFallback ? " · Low-N Smoothed" : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => onLockCandidate(active)}
+              className="rounded bg-[#388BFD] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2F7AE5] transition-colors"
+            >
+              Apply to Draft
+            </button>
+          </div>
+        </div>
+
+        {/* 2-Branch Stage Pinch Script */}
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="rounded border border-[#262C36] bg-[#0F1217] p-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#388BFD]">
+              Branch A · If Enemy Blinds Early
+            </div>
+            <p className="mt-0.5 text-xs leading-snug text-[#ECEFF4]">{active.branchBlind}</p>
+          </div>
+          <div className="rounded border border-[#262C36] bg-[#0F1217] p-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#C8AA6E]">
+                Branch B · If Held to Phase 2
+              </div>
+              {isPreviewingBranchBBans ? (
+                <button
+                  type="button"
+                  onClick={onExitBranchBBans}
+                  className="rounded border border-[#C8AA6E]/50 bg-[#C8AA6E]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8AA6E]"
+                >
+                  Previewing Branch B · Exit Preview
+                </button>
+              ) : canPreviewBranchBBans ? (
+                <button
+                  type="button"
+                  onClick={() => onPreviewBranchBBans(active.branchBanTargets)}
+                  className="rounded border border-[#C8AA6E]/40 bg-[#C8AA6E]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8AA6E] hover:bg-[#C8AA6E]/20"
+                >
+                  Preview Bans
+                </button>
+              ) : null}
+            </div>
+            <p className="mt-0.5 text-xs leading-snug text-[#ECEFF4]">{active.branchHold}</p>
+          </div>
+        </div>
+
+        {/* Data-Backed How-To-Win Insight + Positive Duo Synergy + Counter Removal */}
+        <div className="mt-2 rounded border border-[#262C36] bg-[#0F1217] p-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-[#ECEFF4]">How to Win · Scouting Edge</span>
+            {active.duoNote ? (
+              <span className="text-[11px] font-medium text-[#388BFD]">{active.duoNote}</span>
+            ) : primaryFracture ? (
+              <span className="text-[11px] font-medium text-[#F59E0B]">{primaryFracture.note}</span>
+            ) : null}
+          </div>
+          <p className="mt-0.5 text-[#9AA4B2] leading-snug">{active.howToWin}</p>
+
+          {/* Comp Profile Strip (Explicit Projected Scope) + Counter-Removal Chips */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-[#262C36]/70 pt-1.5 text-[10px]">
+            <span
+              className="rounded border border-[#262C36] bg-[#171B22] px-1.5 py-0.5 font-medium text-[#ECEFF4]"
+              title="Projected team composition after locking this recommendation (Riot Data Dragon 16.24.1 tags)"
+            >
+              Comp Profile (After #{active.rank} Call · {active.compProfile.totalPicked}/5):{" "}
+              {active.compProfile.adCount} AD · {active.compProfile.apCount} AP
+              {active.compProfile.mixedCount > 0 ? ` · ${active.compProfile.mixedCount} Mix` : ""} ·{" "}
+              {active.compProfile.frontlineCount} Frontline
+            </span>
+            {active.compProfile.warning ? (
+              <span className="rounded border border-[#F59E0B]/45 bg-[#F59E0B]/15 px-1.5 py-0.5 font-semibold text-[#F59E0B]">
+                {active.compProfile.warning}
+              </span>
+            ) : null}
+            {active.removedCounters.map((rc) => (
+              <span
+                key={rc.counter}
+                className="rounded border border-[#10B981]/40 bg-[#10B981]/15 px-1.5 py-0.5 font-semibold text-[#34D399]"
+              >
+                Counter removed: {rc.counter} (n={rc.games}) {rc.reason}
+              </span>
+            ))}
+          </div>
+          <p className="mt-1 text-[11px] leading-snug text-[#C8AA6E]">{active.fearlessRipple}</p>
+        </div>
+      </div>
+
+      {/* Compact #1 / #2 / #3 Pivot Options */}
+      <div className="mt-2 flex flex-wrap items-center gap-2 pt-2 border-t border-[#262C36]">
+        <span className="text-[11px] font-medium text-[#9AA4B2]">Pivot Options:</span>
+        {candidates.map((cand) => {
+          const isCurrent = cand.rank === activeRank;
+          return (
+            <button
+              key={cand.champ}
+              type="button"
+              onMouseEnter={() => onHoverRank(cand.rank)}
+              onMouseLeave={() => onHoverRank(null)}
+              onClick={() => onSelectRank(cand.rank)}
+              className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                isCurrent
+                  ? "border-[#388BFD] bg-[#388BFD]/15 text-[#ECEFF4]"
+                  : "border-[#262C36] bg-[#0F1217] text-[#9AA4B2] hover:border-[#4B5563] hover:text-[#ECEFF4]"
+              }`}
+            >
+              <ChampionAvatar name={cand.champ} size="xs" />
+              <span>
+                #{cand.rank} {cand.champ} ({cand.role})
+              </span>
+              <span
+                className={`text-[10px] font-semibold ${
+                  cand.winDeltaPct >= 0 ? "text-[#34D399]" : "text-[#F87171]"
+                }`}
+              >
+                {cand.winDeltaPct >= 0 ? "+" : ""}
+                {cand.winDeltaPct.toFixed(1)}%
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

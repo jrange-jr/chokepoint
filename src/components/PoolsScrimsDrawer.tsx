@@ -1,0 +1,461 @@
+import { useState, type ChangeEvent } from "react";
+import { validateAndParseGridUpload } from "@/engine/grid-upload";
+import { DEFAULT_SCRIM_PRESETS } from "@/engine/scrim-overrides";
+import type {
+  ChampionAggregate,
+  GridAggregates,
+  ScrimOverride,
+  ShowcaseGame,
+  TeamAggregate,
+  UploadValidationResult,
+} from "@/engine/types";
+import { ChampionAvatar, ItemIcon } from "./ChampionAvatar";
+
+interface PoolsScrimsDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  c9Team: TeamAggregate | undefined;
+  oppTeam: TeamAggregate | undefined;
+  champMap: Map<string, ChampionAggregate>;
+  fearlessShift: GridAggregates["fearlessShift"];
+  scrimOverrides: ScrimOverride[];
+  onChangeOverrides: (next: ScrimOverride[]) => void;
+  onImportSeries: (label: string, games: ShowcaseGame[]) => void;
+  onResetSafePreset: () => void;
+}
+
+export function PoolsScrimsDrawer({
+  open,
+  onClose,
+  c9Team,
+  oppTeam,
+  champMap,
+  fearlessShift,
+  scrimOverrides,
+  onChangeOverrides,
+  onImportSeries,
+  onResetSafePreset,
+}: PoolsScrimsDrawerProps) {
+  const [customChamp, setCustomChamp] = useState("");
+  const [uploadReport, setUploadReport] = useState<UploadValidationResult | null>(null);
+
+  if (!open) return null;
+
+  const isPresetActive = (champ: string) =>
+    scrimOverrides.some((o) => o.champ === champ);
+
+  const togglePreset = (preset: ScrimOverride) => {
+    if (isPresetActive(preset.champ)) {
+      onChangeOverrides(scrimOverrides.filter((o) => o.champ !== preset.champ));
+    } else {
+      onChangeOverrides([...scrimOverrides, preset]);
+    }
+  };
+
+  const addCustomOverride = () => {
+    const trimmed = customChamp.trim();
+    if (!trimmed) return;
+    if (!scrimOverrides.some((o) => o.champ.toLowerCase() === trimmed.toLowerCase())) {
+      onChangeOverrides([
+        ...scrimOverrides,
+        { champ: trimmed, mode: "HOT", deltaPct: 3.0, note: "Local scrim comfort boost" },
+      ]);
+    }
+    setCustomChamp("");
+  };
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const res = validateAndParseGridUpload(text, file.size);
+    setUploadReport(res);
+    if (res.ok && res.importedGames && res.importedGames.length > 0) {
+      onImportSeries(res.seriesLabel ?? file.name, res.importedGames);
+    }
+    e.target.value = "";
+  };
+
+  const runMalformedSelfTest = () => {
+    const badSample = [
+      JSON.stringify({ type: "team-picked-character", side: "blue", characterId: "Orianna", game: 1 }),
+      "{corrupted-grid-row-missing-brace",
+    ].join("\n");
+    const res = validateAndParseGridUpload(badSample, badSample.length);
+    setUploadReport(res);
+  };
+
+  // Combine opponent Phase 1 + Phase 2 bans for top repeated ban tendencies
+  const oppCombinedBans = (() => {
+    if (!oppTeam) return [];
+    const m = new Map<string, number>();
+    for (const b of oppTeam.phase1Bans) m.set(b.champ, (m.get(b.champ) || 0) + b.count);
+    for (const b of oppTeam.phase2Bans) m.set(b.champ, (m.get(b.champ) || 0) + b.count);
+    return [...m.entries()]
+      .map(([champ, count]) => ({ champ, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  })();
+  const pressureTendencies = oppTeam?.behavioralTendencies;
+  const g12RepeatRate = pressureTendencies?.seriesComfort.g12.repeatRate ?? null;
+  const g35RepeatRate = pressureTendencies?.seriesComfort.g35.repeatRate ?? null;
+  const repeatRateChange =
+    g12RepeatRate === null || g35RepeatRate === null
+      ? null
+      : pressureTendencies!.seriesComfort.repeatRateChange;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden" role="dialog" aria-label="Pools, Scouting, Scrims, and Local GRID Import">
+      <div className="flex h-full w-full max-w-3xl flex-col border-l border-[#262C36] bg-[#12161D] p-5 overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-[#262C36] pb-3">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#388BFD]">
+              100% Browser-Local · Zero Server Uploads
+            </div>
+            <h2 className="text-lg font-bold text-[#ECEFF4]">
+              Scouting, Core Items, Comfort Pools &amp; Scrim Overrides
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded border border-[#262C36] bg-[#171B22] px-2.5 py-1 text-xs font-medium text-[#9AA4B2] hover:text-[#ECEFF4]"
+          >
+            Close ✕
+          </button>
+        </div>
+
+        {/* Opponent Repeat Tendencies & Fearless G1->G5 Shift */}
+        {oppTeam ? (
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {/* Top Repeated Pick/Ban Tendencies */}
+            <div className="rounded border border-[#262C36] bg-[#171B22] p-3.5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#E84057] mb-2">
+                {oppTeam.name} Top Repeated Tendencies ({oppTeam.games}g)
+              </div>
+
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9AA4B2] mb-1">
+                Repeated Picks
+              </div>
+              <div className="flex flex-wrap gap-1.5 mb-2.5">
+                {(oppTeam.topRepeatedPicks ?? []).slice(0, 6).map((pk) => {
+                  const pct = Math.round((pk.count / Math.max(1, oppTeam.games)) * 100);
+                  return (
+                    <span
+                      key={`pick-${pk.champ}`}
+                      className="inline-flex items-center gap-1.5 rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] text-[#ECEFF4]"
+                    >
+                      <ChampionAvatar name={pk.champ} size="xs" />
+                      <span>
+                        {pk.champ} <span className="text-[#9AA4B2]">({pk.count}/{oppTeam.games} · {pct}%)</span>
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9AA4B2] mb-1">
+                Repeated Bans
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {oppCombinedBans.map((bn) => {
+                  const pct = Math.round((bn.count / Math.max(1, oppTeam.games)) * 100);
+                  return (
+                    <span
+                      key={`ban-${bn.champ}`}
+                      className="inline-flex items-center gap-1.5 rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] text-[#9AA4B2]"
+                    >
+                      <ChampionAvatar name={bn.champ} size="xs" banned />
+                      <span>
+                        {bn.champ} ({bn.count}/{oppTeam.games} · {pct}%)
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Fearless Shift (Game 1 -> Game 5) */}
+            <div className="rounded border border-[#262C36] bg-[#171B22] p-3.5">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#C8AA6E]">
+                  Fearless Shift (Game 1 → Game 5)
+                </span>
+                <span className="text-[10px] text-[#9AA4B2]">
+                  {oppTeam.name}: G1–2 {(oppTeam.g12WinRate * 100).toFixed(0)}% · G3–5 {(oppTeam.g35WinRate * 100).toFixed(0)}% WR
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 text-[10px] font-semibold text-[#9AA4B2] border-b border-[#262C36] pb-1">
+                <span>Game</span>
+                <span>Burned</span>
+                <span>Pro Pool</span>
+                <span>Blue WR</span>
+              </div>
+              <div className="divide-y divide-[#262C36]/60 text-[11px]">
+                {(fearlessShift.byGame ?? []).map((row) => {
+                  const oppG = oppTeam.fearlessByGame?.find((x) => x.game === row.game);
+                  return (
+                    <div key={row.game} className="grid grid-cols-4 gap-1 py-1 items-center">
+                      <span className="font-semibold text-[#ECEFF4]">
+                        G{row.game}
+                        {oppG ? (
+                          <span className="ml-1 text-[10px] font-normal text-[#9AA4B2]">
+                            ({oppG.wins}/{oppG.games})
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="text-[#C8AA6E]">{row.burnedAvg}</span>
+                      <span className="text-[#ECEFF4]">{row.uniqueChamps} champs</span>
+                      <span className={row.blueWinRate >= 0.55 ? "font-semibold text-[#388BFD]" : "text-[#9AA4B2]"}>
+                        {(row.blueWinRate * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            {pressureTendencies ? (
+              <section
+                aria-label="Under-Pressure & Gold-Deficit Tendencies"
+                className="rounded border border-[#262C36] bg-[#171B22] p-3.5 md:col-span-2"
+              >
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#E84057]">
+                  Under-Pressure &amp; Gold-Deficit Tendencies · {oppTeam.name}
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-[#ECEFF4]">
+                  {pressureTendencies.goldDeficit14.trailing.games > 0
+                    ? `${(pressureTendencies.goldDeficit14.trailing.winRate! * 100).toFixed(1)}% WR when trailing by >1,500g of team gold at 14:00 (n=${pressureTendencies.goldDeficit14.trailing.games})`
+                    : `No exact 14:00 trailing samples (n=${pressureTendencies.goldDeficit14.trailing.games})`}
+                  {" · "}
+                  {pressureTendencies.goldDeficit14.ahead.games > 0
+                    ? `${(pressureTendencies.goldDeficit14.ahead.winRate! * 100).toFixed(1)}% WR when ahead by >1,500g of team gold at 14:00 (n=${pressureTendencies.goldDeficit14.ahead.games})`
+                    : `No exact 14:00 ahead samples (n=${pressureTendencies.goldDeficit14.ahead.games})`}
+                </p>
+                <div className="mt-2 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-2">
+                  {(["g12", "g35"] as const).map((bucket) => {
+                    const sample = pressureTendencies.seriesComfort[bucket];
+                    const label = bucket === "g12" ? "G1–2" : "G3–5";
+                    const share = sample.repeatRate === null
+                      ? `— (n=${sample.picks})`
+                      : `${(sample.repeatRate * 100).toFixed(1)}% · ${sample.repeatPicks}/${sample.picks} picks (n=${sample.picks})`;
+                    return (
+                      <div key={bucket} className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-1.5 text-[#9AA4B2]">
+                        <span className="font-semibold text-[#ECEFF4]">{label} repeat / comfort pick share:</span>{" "}
+                        {share}
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-[11px] leading-snug text-[#ECEFF4]">
+                  G3–5 repeat-share shift vs. G1–2:{" "}
+                  {repeatRateChange === null
+                    ? "unavailable (a bucket has no recorded picks)"
+                    : `${repeatRateChange > 0 ? "+" : ""}${(repeatRateChange * 100).toFixed(1)} percentage points`}
+                </p>
+                <p className="mt-1.5 text-[10px] leading-snug text-[#9AA4B2]">
+                  Descriptive GRID history only. Gold uses `team.money` at exactly 14:00, reconciled to all five `players[].money` values; repeat picks mean that player used the champion in an earlier recorded game.
+                </p>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Local Scrim-Hot Overrides */}
+        <div className="mt-4 rounded border border-[#262C36] bg-[#171B22] p-3.5">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#ECEFF4]">
+              Scrim-Hot Overrides (Saved in Local Browser Storage)
+            </span>
+            {scrimOverrides.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => onChangeOverrides([])}
+                className="text-[11px] text-[#E84057] hover:underline"
+              >
+                Clear All ({scrimOverrides.length})
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {DEFAULT_SCRIM_PRESETS.map((preset) => {
+              const active = isPresetActive(preset.champ);
+              return (
+                <button
+                  key={preset.champ}
+                  type="button"
+                  onClick={() => togglePreset(preset)}
+                  className={`rounded border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    active
+                      ? "border-[#388BFD] bg-[#388BFD]/20 text-[#ECEFF4]"
+                      : "border-[#262C36] bg-[#0F1217] text-[#9AA4B2] hover:text-[#ECEFF4]"
+                  }`}
+                >
+                  {active ? "✓ " : "+ "}
+                  {preset.champ} ({preset.role}) +{preset.deltaPct}%
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 flex gap-2">
+            <input
+              type="text"
+              value={customChamp}
+              onChange={(e) => setCustomChamp(e.target.value)}
+              placeholder="Add scrim-hot champion (e.g. Vi, Azir, Leona)"
+              className="flex-1 rounded border border-[#262C36] bg-[#0F1217] px-2.5 py-1.5 text-xs text-[#ECEFF4] placeholder-[#4B5563] focus:border-[#388BFD] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={addCustomOverride}
+              className="rounded bg-[#388BFD] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2F7AE5]"
+            >
+              Add Boost
+            </button>
+          </div>
+        </div>
+
+        {/* Browser-Local GRID JSON / JSONL Importer (Fail-Closed) */}
+        <div className="mt-4 rounded border border-[#262C36] bg-[#171B22] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#C8AA6E]">
+              Local GRID JSON / JSONL Import (0 Bytes Uploaded)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={runMalformedSelfTest}
+                className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] font-medium text-[#9AA4B2] hover:text-[#ECEFF4]"
+              >
+                Test Malformed File Guard
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadReport(null);
+                  onResetSafePreset();
+                }}
+                className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] font-medium text-[#388BFD] hover:border-[#388BFD]/60"
+              >
+                Reset Safe Preset
+              </button>
+            </div>
+          </div>
+
+          <input
+            type="file"
+            accept=".json,.jsonl"
+            aria-label="Upload local GRID JSON or JSONL file"
+            onChange={handleFileChange}
+            className="block w-full text-xs text-[#9AA4B2] file:mr-3 file:rounded file:border file:border-[#262C36] file:bg-[#0F1217] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#ECEFF4] hover:file:border-[#388BFD]"
+          />
+
+          {uploadReport ? (
+            <div
+              className={`mt-3 rounded border p-2.5 text-xs ${
+                uploadReport.ok
+                  ? "border-[#388BFD]/50 bg-[#388BFD]/10 text-[#ECEFF4]"
+                  : "border-[#E84057]/60 bg-[#E84057]/10 text-[#ECEFF4]"
+              }`}
+            >
+              {uploadReport.ok ? (
+                <div>
+                  Imported <strong>{uploadReport.seriesLabel}</strong> ({uploadReport.gamesParsed} games,{" "}
+                  {uploadReport.reversalsApplied} GRID reversals reconciled).
+                </div>
+              ) : (
+                <div>
+                  <div className="font-semibold text-[#E84057]">
+                    Upload Rejected Safely (Last Clean Draft Preserved)
+                  </div>
+                  <ul className="mt-1 space-y-1 text-[11px] text-[#ECEFF4]">
+                    {uploadReport.errors.map((err, i) => (
+                      <li key={i}>
+                        Row {err.row} [{err.code}]: {err.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Roster Comfort Pools + Historical Core Items */}
+        <div className="mt-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9AA4B2]">
+            <span className="font-semibold uppercase tracking-wider text-[#ECEFF4]">
+              Roster Comfort Pools &amp; Historical Core Items
+            </span>
+            <span>Hover any Core Item icon for name &amp; pro game count</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {[c9Team, oppTeam].map((team, idx) =>
+            team ? (
+              <div key={team.name} className="rounded border border-[#262C36] bg-[#171B22] p-3">
+                <div className={`text-xs font-semibold mb-2 ${idx === 0 ? "text-[#388BFD]" : "text-[#E84057]"}`}>
+                  {team.name} · {team.wins}W-{team.games - team.wins}L
+                </div>
+                <div className="space-y-2">
+                  {team.players.map((p) => (
+                    <div key={p.name} className="rounded border border-[#262C36] bg-[#0F1217] p-2 text-xs">
+                      <div className="flex items-center justify-between font-semibold text-[#ECEFF4]">
+                        <span>
+                          {p.role} · {p.name}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-[11px] text-[#9AA4B2]">
+                          {typeof p.avgGD14 === "number" ? (
+                            <span
+                              className={
+                                p.avgGD14 >= 0 ? "text-[#34D399]" : "text-[#F87171]"
+                              }
+                            >
+                              {p.avgGD14 >= 0 ? "+" : ""}
+                              {p.avgGD14} GD@14
+                            </span>
+                          ) : null}
+                          <span>{p.games}g</span>
+                        </span>
+                      </div>
+                      <div className="mt-1.5 space-y-1">
+                        {p.pool.slice(0, 3).map((cp) => {
+                          const coreItems = champMap.get(cp.champ)?.coreItems ?? [];
+                          return (
+                            <div
+                              key={cp.champ}
+                              className="flex items-center justify-between gap-2 rounded bg-[#171B22] px-1.5 py-1"
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <ChampionAvatar name={cp.champ} size="xs" />
+                                <span className="truncate text-[11px] font-medium text-[#ECEFF4]">
+                                  {cp.champ}
+                                </span>
+                                <span className="text-[10px] text-[#9AA4B2]">
+                                  ({cp.wins}/{cp.games})
+                                </span>
+                              </div>
+                              {coreItems.length > 0 ? (
+                                <div className="flex items-center gap-1 shrink-0" title="Top Historical Core Items">
+                                  <span className="text-[9px] font-medium text-[#64748B] mr-0.5">Core:</span>
+                                  {coreItems.slice(0, 3).map((it) => (
+                                    <ItemIcon key={it.id} id={it.id} name={it.name} count={it.count} />
+                                  ))}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null
+          )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
