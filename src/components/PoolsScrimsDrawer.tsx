@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from "react";
 import { validateAndParseGridUpload } from "@/engine/grid-upload";
-import { DEFAULT_SCRIM_PRESETS } from "@/engine/scrim-overrides";
+import type { TeamRole } from "@/engine/grid-invariants";
 import type {
   ChampionAggregate,
   GridAggregates,
@@ -37,31 +37,43 @@ export function PoolsScrimsDrawer({
   onResetSafePreset,
 }: PoolsScrimsDrawerProps) {
   const [customChamp, setCustomChamp] = useState("");
+  const [customMode, setCustomMode] = useState<"HOT" | "NERF">("HOT");
+  const [customRole, setCustomRole] = useState<TeamRole | "ALL">("ALL");
+  const [customDeltaPct, setCustomDeltaPct] = useState("");
+  const [customOverrideError, setCustomOverrideError] = useState("");
   const [uploadReport, setUploadReport] = useState<UploadValidationResult | null>(null);
 
   if (!open) return null;
 
-  const isPresetActive = (champ: string) =>
-    scrimOverrides.some((o) => o.champ === champ);
-
-  const togglePreset = (preset: ScrimOverride) => {
-    if (isPresetActive(preset.champ)) {
-      onChangeOverrides(scrimOverrides.filter((o) => o.champ !== preset.champ));
-    } else {
-      onChangeOverrides([...scrimOverrides, preset]);
-    }
-  };
-
   const addCustomOverride = () => {
     const trimmed = customChamp.trim();
-    if (!trimmed) return;
-    if (!scrimOverrides.some((o) => o.champ.toLowerCase() === trimmed.toLowerCase())) {
-      onChangeOverrides([
-        ...scrimOverrides,
-        { champ: trimmed, mode: "HOT", deltaPct: 3.0, note: "Local scrim comfort boost" },
-      ]);
+    const canonicalChamp = [...champMap.keys()].find((name) => name.toLowerCase() === trimmed.toLowerCase());
+    const deltaPct = Number(customDeltaPct);
+    if (!canonicalChamp) {
+      setCustomOverrideError("Choose a champion name from the GRID champion pool.");
+      return;
     }
+    if (!Number.isFinite(deltaPct) || deltaPct <= 0 || deltaPct > 10) {
+      setCustomOverrideError("Enter a target shift greater than 0 and no more than 10 percentage points.");
+      return;
+    }
+    const role = customRole === "ALL" ? undefined : customRole;
+    const nextOverride: ScrimOverride = {
+      champ: canonicalChamp,
+      mode: customMode,
+      ...(role ? { role } : {}),
+      deltaPct: customMode === "NERF" ? -deltaPct : deltaPct,
+    };
+    onChangeOverrides([
+      ...scrimOverrides.filter(
+        (override) =>
+          override.champ.toLowerCase() !== canonicalChamp.toLowerCase() || override.role !== role
+      ),
+      nextOverride,
+    ]);
+    setCustomOverrideError("");
     setCustomChamp("");
+    setCustomDeltaPct("");
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -264,7 +276,7 @@ export function PoolsScrimsDrawer({
         <div className="mt-4 rounded border border-[#262C36] bg-[#171B22] p-3.5">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#ECEFF4]">
-              Scrim-Hot Overrides (Saved in Local Browser Storage)
+              Scrim-Hot / Patch-Nerf (Saved in This Browser)
             </span>
             {scrimOverrides.length > 0 ? (
               <button
@@ -278,42 +290,94 @@ export function PoolsScrimsDrawer({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {DEFAULT_SCRIM_PRESETS.map((preset) => {
-              const active = isPresetActive(preset.champ);
-              return (
+            {scrimOverrides.map((override) => (
+              <div
+                key={`${override.champ}|${override.role ?? "ALL"}`}
+                className="flex items-center gap-2 rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] text-[#ECEFF4]"
+              >
+                <span>
+                  {override.champ} · {override.role ?? "ALL ROLES"} · {override.mode === "NERF" ? "−" : "+"}
+                  {Math.abs(override.deltaPct)} target pp
+                </span>
                 <button
-                  key={preset.champ}
                   type="button"
-                  onClick={() => togglePreset(preset)}
-                  className={`rounded border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                    active
-                      ? "border-[#388BFD] bg-[#388BFD]/20 text-[#ECEFF4]"
-                      : "border-[#262C36] bg-[#0F1217] text-[#9AA4B2] hover:text-[#ECEFF4]"
-                  }`}
+                  aria-label={`Remove ${override.champ} ${override.role ?? "all roles"} override`}
+                  onClick={() =>
+                    onChangeOverrides(
+                      scrimOverrides.filter(
+                        (candidate) =>
+                          candidate.champ !== override.champ || candidate.role !== override.role
+                      )
+                    )
+                  }
+                  className="font-bold text-[#E84057] hover:text-white"
                 >
-                  {active ? "✓ " : "+ "}
-                  {preset.champ} ({preset.role}) +{preset.deltaPct}%
+                  ×
                 </button>
-              );
-            })}
+              </div>
+            ))}
           </div>
 
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             <input
               type="text"
               value={customChamp}
-              onChange={(e) => setCustomChamp(e.target.value)}
-              placeholder="Add scrim-hot champion (e.g. Vi, Azir, Leona)"
-              className="flex-1 rounded border border-[#262C36] bg-[#0F1217] px-2.5 py-1.5 text-xs text-[#ECEFF4] placeholder-[#4B5563] focus:border-[#388BFD] focus:outline-none"
+              list="grid-champion-names"
+              onChange={(e) => {
+                setCustomChamp(e.target.value);
+                setCustomOverrideError("");
+              }}
+              placeholder="Champion"
+              className="min-w-32 flex-1 rounded border border-[#262C36] bg-[#0F1217] px-2.5 py-1.5 text-xs text-[#ECEFF4] placeholder-[#4B5563] focus:border-[#388BFD] focus:outline-none"
             />
+            <datalist id="grid-champion-names">
+              {[...champMap.keys()].map((champion) => <option key={champion} value={champion} />)}
+            </datalist>
+            <select
+              value={customMode}
+              onChange={(event) => setCustomMode(event.target.value as "HOT" | "NERF")}
+              aria-label="Override direction"
+              className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-1.5 text-xs text-[#ECEFF4]"
+            >
+              <option value="HOT">Scrim-Hot +</option>
+              <option value="NERF">Patch-Nerf −</option>
+            </select>
+            <select
+              value={customRole}
+              onChange={(event) => setCustomRole(event.target.value as TeamRole | "ALL")}
+              aria-label="Override role scope"
+              className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-1.5 text-xs text-[#ECEFF4]"
+            >
+              <option value="ALL">All roles</option>
+              {(["TOP", "JGL", "MID", "BOT", "SUP"] as const).map((role) => (
+                <option key={role} value={role}>{role}</option>
+              ))}
+            </select>
+            <label className="flex items-center gap-1 text-[11px] text-[#9AA4B2]">
+              <input
+                type="number"
+                min="0.01"
+                max="10"
+                step="0.1"
+                value={customDeltaPct}
+                onChange={(event) => setCustomDeltaPct(event.target.value)}
+                aria-label="Override target percentage points"
+                className="w-16 rounded border border-[#262C36] bg-[#0F1217] px-2 py-1.5 text-xs text-[#ECEFF4]"
+              />
+              target pp
+            </label>
             <button
               type="button"
               onClick={addCustomOverride}
               className="rounded bg-[#388BFD] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2F7AE5]"
             >
-              Add Boost
+              Add Override
             </button>
           </div>
+          {customOverrideError ? <p className="mt-2 text-[11px] text-[#E84057]">{customOverrideError}</p> : null}
+          <p className="mt-2 text-[10px] leading-snug text-[#9AA4B2]">
+            Target percentage-point shift, applied only to the selected champion and role. The draft card shows the measured change for each recommendation.
+          </p>
         </div>
 
         {/* Browser-Local GRID JSON / JSONL Importer (Fail-Closed) */}

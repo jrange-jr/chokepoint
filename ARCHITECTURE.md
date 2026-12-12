@@ -13,14 +13,14 @@
   - Champion `damageType` (`AD`/`AP`/`MIXED`) and `isFrontline` tags sourced from official Riot Data Dragon `16.24.1` `champion.json`.
   - Team early macro metrics (`earlyObjectives.firstVoidgrubsPct`, `firstDragonPct`, and exact `n`) plus per-player `avgGD14`.
   - Dynamic patch-aware objective profiling (`15.x` vs `16.x`, e.g., `Atakhan` present in `15.x`, absent in `16.x`; team-deduplicated Outer T1 vs All-Tier T1–T3 `TurretPlate` schemas).
-- **Output Artifact:** `src/data/grid-aggregates.json` (`< 1.5 MB`), containing compiled champion profiles with `coreItems`, `damageType`, `isFrontline`, `TOP_JGL` / `MID_JGL` / `BOT_SUP` 2v2 duo engines, role matchups, full 5-role team comfort pools & repeated tendencies, Game 1–5 Fearless shifts, and 3 real `Cloud9 Kia` showcase series (`3000378`, `3000374`, `2796222`).
+- **Output Artifact:** `src/data/grid-aggregates.json` (`< 1.0 MB`; current output `547,386` bytes), containing all `173` Data Dragon champions, `coreItems`, damage/archetype tags, `TOP_JGL` / `MID_JGL` / `BOT_SUP` duo rows, role matchups, team comfort pools, current-team starters, patch/date metadata, a chronological hold-out receipt, and 3 `Cloud9 Kia` showcase series (`3000378`, `3000374`, `2796222`).
 
 ## 3. Core Deterministic Engine (`src/engine/`)
 - `src/engine/grid-invariants.ts` *(JetBrains Junie CLI artifact)*: Canonical 20-step draft schedule, LIFO reversal playback (`applyDraftReversals`), Hard Fearless pick-vs-ban asymmetry validator (`validateHardFearlessLockout`), and `[ROLE / FLEX]` legality validator (`validateRoleLegality`).
 - `src/engine/bitmask.ts`: `Uint32Array(6)` 192-bit availability bitmask enforcing Hard Fearless pick lockouts across Games 1–5 while resetting bans each game.
-- `src/engine/solver.ts`: `<20ms` Client-Side Bitmask Dual-Solver & Calibrated Live Draft Win-Rate Model:
-  - **Admissibility Sieve (`b <= 8`)** enforcing strict role/flex legality (`isStrictRoleEligible`), Empirical Bayes shrinkage (`kappa = 16`), sample-reliability penalties against low-sample flukes, and role-conditioned player comfort deltas.
-  - **Calibrated Live Draft Win-Rate Model (`computeLiveDraftWinProb`):** Logistic `BLUE % vs RED %` probability from 745-series GRID priors (side bias, champion meta + shrunk GD@14, matchups/duos, counter-removals, player comfort, and Fearless pool squeeze / ban pressure).
+- `src/engine/solver.ts`: `<20ms` Client-Side Bitmask Dual-Solver & Empirical Draft Edge:
+  - **Admissibility Sieve (`b <= 7`)** enforcing strict role/flex legality (`isStrictRoleEligible`), 15.x/16.x recency-weighted champion priors with Empirical Bayes shrinkage (`kappa = 16`), and role-conditioned player comfort deltas.
+  - **GRID Hold-Out Tested Prior (`computeLiveDraftWinProb`):** Logistic `BLUE % vs RED %` draft estimate from 745-series GRID inputs. The chronological 15.x→16.x receipt showed no measurable Brier or log-loss lift over the side-only baseline at recorded precision; no calibration or win-rate lift claim is made.
   - **Tactical Horizon (`H = 4`)** with Zobrist set-symmetry transposition table, *Safe Floor* (Alpha-Beta Minimax) vs *Punish Ceiling* (GRID-Dirichlet Expectimax), and 5-axis structural archetype rollout.
   - **Counter-Removal, Comp Profile & Bo5 Fearless Ripple:** Surfaces burned/banned historical counters (`n >= 4`), AD/AP/Frontline Comp Profile warnings, and forward Bo5 pool squeeze.
 - `src/engine/presets.ts`: Instant Game 4/5 crisis boot (`buildBoardFromSeries`) and step-by-step replay (`buildBoardAtDraftStep`) for the Live Draft Feed.

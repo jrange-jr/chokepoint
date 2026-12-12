@@ -83,7 +83,7 @@ export function ChokepointWorkspace() {
   const [newMatchOpponentSelect, setNewMatchOpponentSelect] = useState<string>(CUSTOM_SCRIM_OPPONENT);
   const [newMatchCustomName, setNewMatchCustomName] = useState<string>("");
   const [newMatchSide, setNewMatchSide] = useState<TeamSide>("B");
-  const [newMatchPatch, setNewMatchPatch] = useState<string>("16.17");
+  const [newMatchPatch, setNewMatchPatch] = useState<string>(data.meta.latestPatch ?? "16.17");
 
   const [mounted, setMounted] = useState(false);
 
@@ -99,7 +99,7 @@ export function ChokepointWorkspace() {
 
   useEffect(() => {
     setMounted(true);
-    setScrimOverrides(loadScrimOverrides());
+    setScrimOverrides(loadScrimOverrides(data.champions));
     return () => {
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
@@ -127,6 +127,9 @@ export function ChokepointWorkspace() {
   const isLiveMatch = selectedSeriesId === LIVE_MATCH_SERIES_ID;
   const activeGame = activeSeries.games[board.gameNumber - 1];
   const totalStreamSteps = activeGame?.draftActions.length ?? 0;
+  const latestGridPatch = data.meta.latestPatch ?? board.patch;
+  const earliestGridPatch = data.meta.patchRange.split("–")[0] || latestGridPatch;
+  const patchProfileOptions = [...new Set([latestGridPatch, earliestGridPatch])];
 
   const currentGamePickCount = useMemo(
     () =>
@@ -481,7 +484,7 @@ export function ChokepointWorkspace() {
 
   const handleOverridesChange = (next: ScrimOverride[]) => {
     setScrimOverrides(next);
-    saveScrimOverrides(next);
+    saveScrimOverrides(next, data.champions);
   };
 
   const handleImportSeries = (label: string, games: ShowcaseGame[]) => {
@@ -669,6 +672,7 @@ export function ChokepointWorkspace() {
               isC9={board.c9Side === "B"}
               bans={boardForSolver.blueBans}
               picks={board.bluePicks}
+              teamPlayers={data.teams.find((team) => team.name === board.blueTeamName)?.players ?? []}
               activeTarget={board.activeTarget}
               pinchAlerts={solver.pinchAlerts}
               champMap={champMap}
@@ -696,6 +700,8 @@ export function ChokepointWorkspace() {
               hoveredRank={hoveredRank}
               duoFractures={solver.duoFractures}
               lockedCompProfile={solver.lockedCompProfile}
+              draftComplete={solver.draftComplete}
+              nextTurn={solver.nextTurn}
               c9WinPct={solver.liveWinProb.c9WinPct}
               isLiveMatch={isLiveMatch}
               isBlankOpeningBoard={isBlankOpeningBoard}
@@ -827,6 +833,7 @@ export function ChokepointWorkspace() {
               isC9={board.c9Side === "R"}
               bans={boardForSolver.redBans}
               picks={board.redPicks}
+              teamPlayers={data.teams.find((team) => team.name === board.redTeamName)?.players ?? []}
               activeTarget={board.activeTarget}
               pinchAlerts={solver.pinchAlerts}
               champMap={champMap}
@@ -954,8 +961,11 @@ export function ChokepointWorkspace() {
                   onChange={(e) => setNewMatchPatch(e.target.value)}
                   className="w-full rounded border border-[#262C36] bg-[#171B22] px-2.5 py-1.5 text-xs text-[#ECEFF4] focus:border-[#388BFD] focus:outline-none"
                 >
-                  <option value="16.17">Patch 16.17 (Current Pro Meta)</option>
-                  <option value="15.11">Patch 15.11 (Atakhan Meta)</option>
+                  {patchProfileOptions.map((patch) => (
+                    <option key={patch} value={patch}>
+                      Patch {patch}{patch === latestGridPatch ? " · Latest in GRID" : " · Earliest in GRID"}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -989,6 +999,7 @@ export function ChokepointWorkspace() {
         fearlessShift={data.fearlessShift}
         board={board}
         opponentTeam={oppTeamProfile}
+        champions={data.champions}
       />
 
       <PoolsScrimsDrawer

@@ -23,6 +23,7 @@ Every core mechanism in **CHOKEPOINT** maps directly to verified Q1/Q2 peer-revi
 ## 2. Explicit Evidence Boundary & Limitations (Honest Scope)
 - **Stage 1 — In-Silico Mechanistic & Mathematical Validation (PROVEN HERE):**
   - Verified across 745 historical pro LoL series (`src/data/grid-aggregates.json`), automated Math Reconciliation tests (`0.00%` drift), Hard Fearless invariant tests, fail-closed malformed-input tests, and `<20ms` client-side solver latency benchmarks.
+  - Chronological prior check: train on `1,285` 15.x games and hold out `452` later 16.x games. Brier is `0.248` and log-loss `0.690` for both the draft prior and side-only baseline at recorded precision; no predictive lift is demonstrated (`BENCHMARK_RESULTS.md`).
 - **Stage 2 — Live Scrim Validation (NOT YET PROVEN):**
   - Closed-door Cloud9 Kia scrim blocks comparing CHOKEPOINT's Phase-2 pinch calls against manual analyst prep time and player comfort adherence have not yet been conducted.
 - **Stage 3 — Prospective Competitive Win-Rate Trials (NOT YET PROVEN):**

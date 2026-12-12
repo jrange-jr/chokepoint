@@ -1,4 +1,4 @@
-import type { TeamRole, TeamSide } from "./grid-invariants";
+import type { FirstPickSide, NextDraftTurn, TeamRole, TeamSide } from "./grid-invariants";
 
 export type SectorKey = "TOP_LANE" | "TOP_RIVER" | "MID_LANE" | "BOT_RIVER" | "BOT_LANE";
 
@@ -95,6 +95,7 @@ export interface TeamPlayerProfile {
   games: number;
   isStarter?: boolean;
   lastPlayedDate?: string;
+  latestTeamName?: string;
   avgGD14?: number;
   pool: TeamPlayerPoolItem[];
 }
@@ -263,7 +264,7 @@ export interface DraftBoardState {
   gameNumber: number;
   patch: string;
   c9Side: TeamSide;
-  firstPickSide?: "blue" | "red";
+  firstPickSide?: FirstPickSide;
   blueTeamName: string;
   redTeamName: string;
   burnedChamps: string[];
@@ -291,7 +292,7 @@ export interface NextGamePoolSqueeze {
 
 export interface ScrimOverride {
   champ: string;
-  mode: "HOT" | "POCKET" | "TARGET_BAN";
+  mode: "HOT" | "POCKET" | "NERF" | "TARGET_BAN";
   role?: TeamRole;
   deltaPct: number;
   note?: string;
@@ -341,6 +342,7 @@ export interface RiftProjection {
   enemySeveredLabel: string;
   supportEvidenceN: number;
   supportWins: number;
+  supportScope: "GLOBAL_CHAMPION" | "NONE";
   controlWardSector: SectorKey;
   objectiveLabel: string;
   objectiveClockText: string;
@@ -376,6 +378,7 @@ export interface LiveDraftWinProb {
     matchupSynergyPct: number;
     comfortDeltaPct: number;
     fearlessSqueezePct: number;
+    scrimOverridePct: number;
   };
 }
 
@@ -391,8 +394,12 @@ export interface SolverCandidate {
   punishCeilingPct: number;
   hits: number;
   sampleN: number;
+  playerHits: number;
+  playerSampleN: number;
   isSmallSampleFallback: boolean;
   scrimAdjusted: boolean;
+  scrimMode: ScrimOverride["mode"] | null;
+  scrimDeltaPct: number | null;
   branchTargetRole: TeamRole | null;
   branchBanTargets: string[];
   branchBlind: string;
@@ -405,6 +412,16 @@ export interface SolverCandidate {
   holdRisk: CandidateRiskBadge | null;
   compProfile: CompProfileSummary;
   rift: RiftProjection;
+}
+
+export interface BanRecommendation {
+  actingSide: TeamSide;
+  banSlotIndex: number;
+  champ: string;
+  role: TeamRole;
+  opponentGames: number;
+  opponentWins: number;
+  label: string;
 }
 
 export interface SolverResult {
@@ -420,6 +437,9 @@ export interface SolverResult {
   punishCeilingPct: number;
   pinchAlerts: PinchAlert[];
   duoFractures: DuoFracture[];
+  draftComplete: boolean;
+  nextTurn: NextDraftTurn | null;
+  banRecommendations: BanRecommendation[];
   candidates: SolverCandidate[];
 }
 

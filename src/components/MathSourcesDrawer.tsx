@@ -94,6 +94,14 @@ export function MathSourcesDrawer({
           <p className="text-[#ECEFF4]">
             <strong>Stage 1 — In-Silico Validation (Proven Here):</strong> 0.00% Math Reconciliation drift against {meta.gamesCount} compiled GRID pro games, Hard Fearless invariant tests, fail-closed upload guards, and &lt;20ms solver benchmarks.
           </p>
+          {meta.backtest ? (
+            <p className="text-[#ECEFF4]">
+              <strong>GRID hold-out ({meta.backtest.trainingPatch} train → {meta.backtest.holdoutPatch} test):</strong>{" "}
+              n={meta.backtest.trainingGames}/{meta.backtest.holdoutGames}; model Brier/log-loss{" "}
+              {meta.backtest.model.brier.toFixed(3)}/{meta.backtest.model.logLoss.toFixed(3)} vs side-only{" "}
+              {meta.backtest.sideBaseline.brier.toFixed(3)}/{meta.backtest.sideBaseline.logLoss.toFixed(3)}. No measurable lift at recorded precision.
+            </p>
+          ) : null}
           <p className="text-[#9AA4B2]">
             <strong>Stage 2 — Live Scrim Validation (Not Yet Proven):</strong> Controlled Cloud9 Kia scrim blocks measuring prep-time reduction and player comfort adherence remain future work.
           </p>

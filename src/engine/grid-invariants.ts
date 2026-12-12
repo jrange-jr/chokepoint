@@ -1,5 +1,6 @@
 export type TeamSide = "B" | "R";
 export type DraftActionKind = "ban" | "pick";
+export type FirstPickSide = "blue" | "red";
 
 export type GridDraftEvent =
   | {
@@ -23,6 +24,11 @@ export interface DraftSlot {
   side: TeamSide;
   kind: DraftActionKind;
   label: string;
+}
+
+export interface NextDraftTurn extends DraftSlot {
+  step: number;
+  slotIndex: number;
 }
 
 export interface DraftStep {
@@ -78,6 +84,45 @@ export const DRAFT_SCHEDULE: readonly DraftSlot[] = [
   slot("B", "pick", "B5"),
   slot("R", "pick", "R5"),
 ];
+
+export function getDraftSchedule(firstPickSide: FirstPickSide = "blue"): readonly DraftSlot[] {
+  if (firstPickSide === "blue") return DRAFT_SCHEDULE;
+  return DRAFT_SCHEDULE.map((draftSlot) => ({
+    ...draftSlot,
+    side: draftSlot.side === "B" ? "R" : "B",
+    label: `${draftSlot.side === "B" ? "R" : "B"}${draftSlot.label.slice(1)}`,
+  }));
+}
+
+export function getNextDraftTurn(
+  blueBans: readonly (string | null)[],
+  redBans: readonly (string | null)[],
+  bluePicks: readonly { champ: string | null }[],
+  redPicks: readonly { champ: string | null }[],
+  firstPickSide: FirstPickSide = "blue"
+): NextDraftTurn | null {
+  const actionCounts: Record<TeamSide, Record<DraftActionKind, number>> = {
+    B: {
+      ban: blueBans.filter(Boolean).length,
+      pick: bluePicks.filter((pick) => Boolean(pick.champ)).length,
+    },
+    R: {
+      ban: redBans.filter(Boolean).length,
+      pick: redPicks.filter((pick) => Boolean(pick.champ)).length,
+    },
+  };
+  const nextIndexes: Record<TeamSide, Record<DraftActionKind, number>> = {
+    B: { ban: 0, pick: 0 },
+    R: { ban: 0, pick: 0 },
+  };
+  for (const [stepIndex, draftSlot] of getDraftSchedule(firstPickSide).entries()) {
+    const slotIndex = nextIndexes[draftSlot.side][draftSlot.kind]++;
+    if (slotIndex >= actionCounts[draftSlot.side][draftSlot.kind]) {
+      return { ...draftSlot, step: stepIndex + 1, slotIndex };
+    }
+  }
+  return null;
+}
 
 function describeEvent(event: GridDraftEvent): {
   action: DraftAction;
@@ -137,16 +182,20 @@ export function applyDraftReversals(events: readonly GridDraftEvent[]): DraftRev
   return { actions, issues };
 }
 
-export function validateDraftState(events: readonly GridDraftEvent[]): DraftValidationResult {
+export function validateDraftState(
+  events: readonly GridDraftEvent[],
+  firstPickSide: FirstPickSide = "blue"
+): DraftValidationResult {
   const { actions, issues } = applyDraftReversals(events);
-  if (actions.length !== DRAFT_SCHEDULE.length) {
+  const schedule = getDraftSchedule(firstPickSide);
+  if (actions.length !== schedule.length) {
     issues.push({
       code: "draft-step-count",
-      message: `Expected exactly ${DRAFT_SCHEDULE.length} active draft actions; found ${actions.length}.`,
+      message: `Expected exactly ${schedule.length} active draft actions; found ${actions.length}.`,
     });
   }
 
-  DRAFT_SCHEDULE.forEach((expected, index) => {
+  schedule.forEach((expected, index) => {
     const action = actions[index];
     if (
       action &&
@@ -162,7 +211,7 @@ export function validateDraftState(events: readonly GridDraftEvent[]): DraftVali
 
   return {
     valid: issues.length === 0,
-    steps: DRAFT_SCHEDULE.map((expected, index) => ({
+    steps: schedule.map((expected, index) => ({
       step: index + 1,
       slot: expected,
       action: actions[index] ?? null,

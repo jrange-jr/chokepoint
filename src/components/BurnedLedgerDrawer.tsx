@@ -11,6 +11,7 @@ interface BurnedLedgerDrawerProps {
   fearlessShift: GridAggregates["fearlessShift"];
   board: DraftBoardState;
   opponentTeam: TeamAggregate | undefined;
+  champions: GridAggregates["champions"];
 }
 
 export function BurnedLedgerDrawer({
@@ -21,13 +22,14 @@ export function BurnedLedgerDrawer({
   fearlessShift,
   board,
   opponentTeam,
+  champions,
 }: BurnedLedgerDrawerProps) {
   const [poolPreviewOpen, setPoolPreviewOpen] = useState(false);
   if (!open) return null;
 
   const priorGames = series.games.filter((g) => g.seq < gameNumber);
   const currentGame = series.games[gameNumber - 1];
-  const nextGamePool = simulateNextGamePoolSqueeze(board, opponentTeam);
+  const nextGamePool = simulateNextGamePoolSqueeze(board, opponentTeam, champions);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden" role="dialog" aria-label="G1-G5 Hard Fearless Burned Ledger">

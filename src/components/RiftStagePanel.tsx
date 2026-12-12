@@ -278,15 +278,19 @@ export function RiftStagePanel({
           </div>
 
           <div className="flex items-center justify-between rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] text-[#9AA4B2]">
-            <span>
-              Evidence:{" "}
-              <strong className="font-semibold text-[#C8AA6E]">
-                n={evidenceN} GRID games
-              </strong>
-            </span>
-            <span className="font-semibold text-[#ECEFF4]">
-              {evidenceWins}W-{evidenceLosses}L
-            </span>
+            {rift?.supportScope === "GLOBAL_CHAMPION" ? (
+              <>
+                <span>
+                  Global champion picks (not Rift/side-specific):{" "}
+                  <strong className="font-semibold text-[#C8AA6E]">n={evidenceN}</strong>
+                </span>
+                <span className="font-semibold text-[#ECEFF4]">
+                  {evidenceWins}W-{evidenceLosses}L
+                </span>
+              </>
+            ) : (
+              <span>No draft-specific Rift result sample</span>
+            )}
           </div>
 
           {oppEarlyObjectives && oppEarlyObjectives.firstVoidgrubsN > 0 ? (

@@ -1,5 +1,5 @@
 import type { DraftBoardState, GridAggregates, ShowcaseSeries } from "./types";
-import type { TeamRole, TeamSide } from "./grid-invariants";
+import { getNextDraftTurn, type FirstPickSide, type TeamRole, type TeamSide } from "./grid-invariants";
 
 const ROLES: readonly TeamRole[] = ["TOP", "JGL", "MID", "BOT", "SUP"];
 
@@ -10,15 +10,24 @@ export const CUSTOM_SCRIM_OPPONENT = "Custom Scrim Opponent";
 export interface CreateLiveMatchOptions {
   opponentName: string;
   c9Side: TeamSide;
+  firstPickSide?: FirstPickSide;
   patch?: string;
 }
 
 function buildTeamRosterForLive(teamName: string, side: TeamSide, data: GridAggregates) {
   const teamAgg = data.teams.find((t) => t.name === teamName);
   const players = ROLES.map((role) => {
-    const match = teamAgg?.players
-      .filter((p) => p.role === role)
-      .sort((a, b) => b.games - a.games)[0];
+    const rolePlayers = teamAgg?.players.filter((p) => p.role === role) ?? [];
+    const hasLatestTeamMetadata = rolePlayers.some((player) => Boolean(player.latestTeamName));
+    const eligiblePlayers = hasLatestTeamMetadata
+      ? rolePlayers.filter((player) => player.latestTeamName === teamName)
+      : rolePlayers;
+    const match = eligiblePlayers
+      .sort((a, b) =>
+        Number(Boolean(b.isStarter)) - Number(Boolean(a.isStarter)) ||
+        (b.lastPlayedDate ?? "").localeCompare(a.lastPlayedDate ?? "") ||
+        b.games - a.games
+      )[0];
     return {
       name: match?.name ?? "",
       role,
@@ -59,7 +68,8 @@ export function createLiveMatchSeries(
   const oppName = options.opponentName.trim() || CUSTOM_SCRIM_OPPONENT;
   const c9Name = "Cloud9 Kia";
   const c9Side = options.c9Side;
-  const patch = options.patch ?? "16.17";
+  const firstPickSide = options.firstPickSide ?? "blue";
+  const patch = options.patch ?? data.meta.latestPatch ?? "16.17";
 
   const blueName = c9Side === "B" ? c9Name : oppName;
   const redName = c9Side === "B" ? oppName : c9Name;
@@ -71,6 +81,7 @@ export function createLiveMatchSeries(
     seq: 1,
     patch,
     duration: 0,
+    firstPickSide,
     priorBurned: [] as string[],
     draftActions: [],
     teams: [blueTeam, redTeam],
@@ -90,6 +101,7 @@ export function createLiveMatchSeries(
     gameNumber: 1,
     patch,
     c9Side,
+    firstPickSide,
     blueTeamName: blueName,
     redTeamName: redName,
     burnedChamps: [],
@@ -97,7 +109,13 @@ export function createLiveMatchSeries(
     redBans: [null, null, null, null, null],
     bluePicks: buildEmptySlotsFromRoster(blueTeam.players),
     redPicks: buildEmptySlotsFromRoster(redTeam.players),
-    activeTarget: { side: c9Side, kind: "pick", slotIndex: 0 },
+    activeTarget: getNextDraftTurn(
+      [null, null, null, null, null],
+      [null, null, null, null, null],
+      buildEmptySlotsFromRoster(blueTeam.players),
+      buildEmptySlotsFromRoster(redTeam.players),
+      firstPickSide
+    ) ?? { side: c9Side, kind: "pick", slotIndex: 0 },
   };
 
   return { series, board };
@@ -330,14 +348,15 @@ export function buildBoardFromSeries(
   const bluePicks = toSlots(bluePicksRaw, blueTeam.players);
   const redPicks = toSlots(redPicksRaw, redTeam.players);
 
-  const c9PicksForFocus = c9Side === "B" ? bluePicks : redPicks;
-  const firstOpenIdx = c9PicksForFocus.findIndex((s) => !s.champ);
+  const firstPickSide = game.firstPickSide ?? "blue";
+  const firstOpenIdx = getNextDraftTurn(blueBans, redBans, bluePicks, redPicks, firstPickSide);
 
   return {
     seriesId: series.seriesId,
     gameNumber: game.seq,
     patch: game.patch,
     c9Side,
+    firstPickSide,
     blueTeamName: blueTeam.name,
     redTeamName: redTeam.name,
     burnedChamps: [...game.priorBurned],
@@ -345,11 +364,9 @@ export function buildBoardFromSeries(
     redBans,
     bluePicks,
     redPicks,
-    activeTarget: {
-      side: c9Side,
-      kind: "pick",
-      slotIndex: firstOpenIdx >= 0 ? firstOpenIdx : 4,
-    },
+    activeTarget: firstOpenIdx
+      ? { side: firstOpenIdx.side, kind: firstOpenIdx.kind, slotIndex: firstOpenIdx.slotIndex }
+      : { side: c9Side, kind: "pick", slotIndex: 4 },
   };
 }
 
@@ -371,6 +388,7 @@ export function buildBoardAtDraftStep(
 
   const defaultC9Side: TeamSide = blueTeam.name.includes("Cloud9") ? "B" : "R";
   const c9Side = c9SideOverride ?? defaultC9Side;
+  const firstPickSide = game.firstPickSide ?? "blue";
 
   const champRoleMap = new Map<string, TeamRole>();
   const champFlexMap = new Map<string, boolean>();
@@ -472,6 +490,7 @@ export function buildBoardAtDraftStep(
     gameNumber: game.seq,
     patch: game.patch,
     c9Side,
+    firstPickSide,
     blueTeamName: blueTeam.name,
     redTeamName: redTeam.name,
     burnedChamps: [...game.priorBurned],

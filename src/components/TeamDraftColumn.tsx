@@ -1,6 +1,6 @@
 import type { TeamSide } from "@/engine/grid-invariants";
 import { detectOffRolePick } from "@/engine/solver";
-import type { ChampionAggregate, DraftSlotAssignment, PinchAlert } from "@/engine/types";
+import type { ChampionAggregate, DraftSlotAssignment, PinchAlert, TeamPlayerProfile } from "@/engine/types";
 import { ChampionAvatar } from "./ChampionAvatar";
 import { RoleSigil } from "./RoleSigil";
 
@@ -13,6 +13,7 @@ interface TeamDraftColumnProps {
   activeTarget: { side: TeamSide; kind: "pick" | "ban"; slotIndex: number };
   pinchAlerts: readonly PinchAlert[];
   champMap: Map<string, ChampionAggregate>;
+  teamPlayers: readonly TeamPlayerProfile[];
   onSelectSlot: (side: TeamSide, kind: "pick" | "ban", slotIndex: number) => void;
   onClearSlot: (side: TeamSide, kind: "pick" | "ban", slotIndex: number) => void;
   onMoveOffRole: (side: TeamSide, fromSlotIndex: number) => void;
@@ -28,6 +29,7 @@ export function TeamDraftColumn({
   activeTarget,
   pinchAlerts,
   champMap,
+  teamPlayers,
   onSelectSlot,
   onClearSlot,
   onMoveOffRole,
@@ -114,6 +116,12 @@ export function TeamDraftColumn({
               activeTarget.kind === "pick" &&
               activeTarget.slotIndex === idx;
             const champInfo = slot.champ ? champMap.get(slot.champ) : undefined;
+            const playerProfile = slot.playerName
+              ? teamPlayers.find((player) => player.name === slot.playerName)
+              : undefined;
+            const playerRecord = champInfo
+              ? playerProfile?.pool.find((item) => item.champ === champInfo.name)
+              : undefined;
             const pinch = !isC9
               ? pinchAlerts.find((p) => p.role === slot.role || p.slotIndex === idx)
               : undefined;
@@ -185,7 +193,7 @@ export function TeamDraftColumn({
                     </div>
                     <div className="text-[11px] leading-tight text-[#9AA4B2]">
                       {champInfo
-                        ? `${champInfo.subtitle} · ${Math.round((champInfo.wins / Math.max(1, champInfo.games)) * 100)}% WR (n=${champInfo.games})`
+                        ? `${champInfo.subtitle} · Global GRID ${champInfo.wins}W-${Math.max(0, champInfo.games - champInfo.wins)}L (n=${champInfo.games}) · ${playerRecord ? `${slot.playerName} ${playerRecord.wins}W-${Math.max(0, playerRecord.games - playerRecord.wins)}L (n=${playerRecord.games})` : "no player sample"}`
                         : pinch
                         ? `Enemy ${slot.role} exposed in Phase 2`
                         : "Click to target or assign"}

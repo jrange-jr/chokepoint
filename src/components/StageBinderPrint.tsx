@@ -307,7 +307,7 @@ function BinderSheetContent({
         <div className="break-inside-avoid rounded border border-slate-300 p-2.5">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
-              Draft Board &amp; Live Win-Rate (GRID Empirical Win Model)
+              Draft Board &amp; Empirical Draft Edge (GRID hold-out tested prior)
             </span>
             <span className="font-semibold text-slate-900">
               Blue {board.blueTeamName} {solver.liveWinProb.blueWinPct.toFixed(1)}% vs Red{" "}
@@ -459,9 +459,10 @@ function BinderSheetContent({
               </div>
               <div className="space-y-0.5 text-slate-800">
                 <div>
-                  <strong>{c9TeamName} Vector:</strong> {activeRift.c9VectorLabel} (n=
-                  {activeRift.supportEvidenceN}, {activeRift.supportWins}W-
-                  {Math.max(0, activeRift.supportEvidenceN - activeRift.supportWins)}L)
+                  <strong>{c9TeamName} Vector:</strong> {activeRift.c9VectorLabel} —{" "}
+                  {activeRift.supportScope === "GLOBAL_CHAMPION"
+                    ? `global champion record ${activeRift.supportWins}W-${Math.max(0, activeRift.supportEvidenceN - activeRift.supportWins)}L (n=${activeRift.supportEvidenceN}, all sides/roles)`
+                    : "no draft-specific Rift result sample"}
                 </div>
                 <div>
                   <strong>Severed:</strong> {activeRift.enemySeveredLabel}

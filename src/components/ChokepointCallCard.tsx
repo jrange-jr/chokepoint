@@ -1,4 +1,5 @@
 import type { CompProfileSummary, DuoFracture, SolverCandidate } from "@/engine/types";
+import type { NextDraftTurn } from "@/engine/grid-invariants";
 import { ChampionAvatar } from "./ChampionAvatar";
 
 interface ChokepointCallCardProps {
@@ -7,6 +8,8 @@ interface ChokepointCallCardProps {
   hoveredRank: 1 | 2 | 3 | null;
   duoFractures: readonly DuoFracture[];
   lockedCompProfile: CompProfileSummary;
+  draftComplete: boolean;
+  nextTurn: NextDraftTurn | null;
   c9WinPct: number;
   isLiveMatch: boolean;
   isBlankOpeningBoard?: boolean;
@@ -29,6 +32,8 @@ export function ChokepointCallCard({
   hoveredRank,
   duoFractures,
   lockedCompProfile,
+  draftComplete,
+  nextTurn,
   c9WinPct,
   isLiveMatch,
   isBlankOpeningBoard = false,
@@ -84,7 +89,11 @@ export function ChokepointCallCard({
                     </span>
                   </div>
                   <div className="text-[11px] text-[#9AA4B2]">
-                    {cand.winProbPct.toFixed(1)}% projected · {cand.hits}/{cand.sampleN}W
+                    {cand.winProbPct.toFixed(2)}% projected · Global GRID {cand.hits}W-
+                    {Math.max(0, cand.sampleN - cand.hits)}L (n={cand.sampleN})
+                    {cand.scrimAdjusted && cand.scrimDeltaPct !== null
+                      ? ` · ${cand.scrimMode === "NERF" ? "Patch-Nerf" : "Scrim-Hot"} ${cand.scrimDeltaPct > 0 ? "+" : ""}${cand.scrimDeltaPct.toFixed(2)} pp`
+                      : ""}
                   </div>
                 </div>
               </div>
@@ -111,21 +120,26 @@ export function ChokepointCallCard({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#262C36] pb-2">
           <div>
             <span className="rounded bg-[#10B981]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#34D399]">
-              DRAFT COMPLETE · {lockedCompProfile.totalPicked}/5 LOCKED
+              {draftComplete ? "DRAFT COMPLETE · BOTH TEAMS 10/10 PICKS" : "OUR PICKS LOCKED · COUNTER PICK REMAINS"}
             </span>
             <h3 className="mt-1 text-base font-bold text-[#ECEFF4]">
-              All Pick Slots Locked · Projected Win Rate {c9WinPct.toFixed(1)}%
+              {draftComplete
+                ? `All Pick Slots Locked · Projected Win Rate ${c9WinPct.toFixed(1)}%`
+                : nextTurn?.kind === "pick"
+                  ? `Final ${nextTurn.side === "B" ? "Blue" : "Red"} ${nextTurn.label} Counter Threat`
+                  : `Waiting for ${nextTurn?.side === "B" ? "Blue" : "Red"} ${nextTurn?.kind ?? "draft"}`}
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onReopenPhase2}
+              disabled={!draftComplete}
               className="rounded border border-[#262C36] bg-[#0F1217] px-2.5 py-1.5 text-xs font-medium text-[#ECEFF4] hover:border-[#388BFD]"
             >
               Reopen Phase-2 Picks (4–5)
             </button>
-            {isLiveMatch && gameNumber < 5 && currentGamePickCount > 0 ? (
+            {draftComplete && isLiveMatch && gameNumber < 5 && currentGamePickCount > 0 ? (
               <button
                 type="button"
                 onClick={onAdvanceLiveGame}
@@ -187,14 +201,14 @@ export function ChokepointCallCard({
                 </span>
                 {active.scrimAdjusted ? (
                   <span className="rounded bg-[#388BFD]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#388BFD]">
-                    SCRIM-HOT
+                    {active.scrimMode === "NERF" ? "PATCH-NERF" : "SCRIM-HOT"}
                   </span>
                 ) : null}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-2">
                 <h3 className="text-lg font-bold text-[#ECEFF4]">Lock {active.champ}</h3>
                 <span className="text-sm font-semibold text-[#388BFD]">
-                  {active.winProbPct.toFixed(1)}%
+                  {active.winProbPct.toFixed(2)}%
                 </span>
                 <span
                   className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
@@ -204,8 +218,14 @@ export function ChokepointCallCard({
                   }`}
                 >
                   {active.winDeltaPct >= 0 ? "+" : ""}
-                  {active.winDeltaPct.toFixed(1)}% impact
+                  {active.winDeltaPct.toFixed(2)}% impact
                 </span>
+                {active.scrimAdjusted && active.scrimDeltaPct !== null ? (
+                  <span className="rounded border border-[#C8AA6E]/40 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8AA6E]">
+                    {active.scrimMode === "NERF" ? "Patch-Nerf" : "Scrim-Hot"} {active.scrimDeltaPct > 0 ? "+" : ""}
+                    {active.scrimDeltaPct.toFixed(2)} pp actual
+                  </span>
+                ) : null}
                 <span className="text-[11px] text-[#9AA4B2]">
                   After #{active.rank} Call: {active.safeFloorPct.toFixed(1)}%–
                   {active.punishCeilingPct.toFixed(1)}%
@@ -223,8 +243,8 @@ export function ChokepointCallCard({
 
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-[#9AA4B2]">
-              {active.hits}/{active.sampleN}W
-              {active.isSmallSampleFallback ? " · Low-N Smoothed" : ""}
+              Global GRID: {active.hits}W-{Math.max(0, active.sampleN - active.hits)}L (n={active.sampleN})
+              {active.isSmallSampleFallback ? " · Small sample" : ""}
             </span>
             <button
               type="button"
@@ -247,7 +267,9 @@ export function ChokepointCallCard({
           <div className="rounded border border-[#262C36] bg-[#0F1217] p-2">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#C8AA6E]">
-                Branch B · If Held to Phase 2
+                {active.branchHold.startsWith("Phase-2 bans are complete")
+                  ? "Phase-2 Counter / Pick-Order"
+                  : "Branch B · If Held to Phase 2"}
               </div>
               {isPreviewingBranchBBans ? (
                 <button

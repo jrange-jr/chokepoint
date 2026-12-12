@@ -20,8 +20,8 @@ export const STAGE_BINDER_STORAGE_KEY = "chokepoint_stage_binder_v1";
 export const STAGE_BINDER_SECTIONS: readonly StageBinderSectionMeta[] = [
   {
     key: "draftBoard",
-    label: "Draft Board & Live Win-Rate",
-    description: "Blue/Red bans, 1–5 role slots, Comp Profile & calibrated win model %",
+    label: "Draft Board & Empirical Draft Edge",
+    description: "Blue/Red bans, 1–5 role slots, Comp Profile & historical draft estimate",
     defaultEnabled: true,
   },
   {

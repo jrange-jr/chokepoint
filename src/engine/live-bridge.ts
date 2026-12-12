@@ -372,12 +372,15 @@ export function applyBridgeDraftToBoard(
 
   const bluePicks = toDraftSlots(draft.bluePicks, prev.bluePicks);
   const redPicks = toDraftSlots(draft.redPicks, prev.redPicks);
+  const sideChanged = draft.localSide !== prev.c9Side;
   const c9Picks = draft.localSide === "B" ? bluePicks : redPicks;
   const nextOpen = c9Picks.findIndex((s) => !s.champ);
 
   return {
     ...prev,
     c9Side: draft.localSide,
+    blueTeamName: sideChanged ? prev.redTeamName : prev.blueTeamName,
+    redTeamName: sideChanged ? prev.blueTeamName : prev.redTeamName,
     blueBans: [...draft.blueBans],
     redBans: [...draft.redBans],
     bluePicks,

@@ -1,8 +1,10 @@
 import type { TeamRole, TeamSide } from "./grid-invariants";
-import { validateRoleLegality } from "./grid-invariants";
+import { getNextDraftTurn, validateRoleLegality } from "./grid-invariants";
 import { buildFearlessAvailability, cloneBitmask, clearBit, hasBit, setBit } from "./bitmask";
+import { normalizeScrimOverrides } from "./scrim-overrides";
 import type {
   CandidateRiskBadge,
+  BanRecommendation,
   ChampionAggregate,
   CompProfileSummary,
   DraftBoardState,
@@ -26,6 +28,10 @@ import type {
 } from "./types";
 
 const ROLES: readonly TeamRole[] = ["TOP", "JGL", "MID", "BOT", "SUP"];
+const SAFE_BLIND_ROLE_EXCLUSIONS = new Map<string, ReadonlySet<TeamRole>>([
+  ["vayne", new Set(["TOP"])],
+  ["zyra", new Set(["JGL"])],
+]);
 const KAPPA = 16; // Empirical Bayes prior strength
 const HORIZON = 4; // Tactical lookahead horizon H = 4
 const BEAM_B = 7; // Role-constrained admissibility sieve width b <= 7
@@ -38,8 +44,52 @@ function round1(v: number): number {
   return Math.round(v * 10) / 10;
 }
 
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
 function ebRate(wins: number, games: number, prior = 0.5, kappa = KAPPA): number {
   return (wins + kappa * prior) / (games + kappa);
+}
+
+function recencyWeightedRecord(champion: ChampionAggregate): { wins: number; games: number } {
+  if (champion.games15 === undefined || champion.games16 === undefined) {
+    return { wins: champion.wins, games: champion.games };
+  }
+  return {
+    wins: (champion.wins15 ?? 0) * 0.5 + (champion.wins16 ?? 0),
+    games: champion.games15 * 0.5 + champion.games16,
+  };
+}
+
+function championRate(champion: ChampionAggregate): number {
+  const record = recencyWeightedRecord(champion);
+  return ebRate(record.wins, record.games, 0.5, KAPPA);
+}
+
+function championReliability(champion: ChampionAggregate): number {
+  const { games } = recencyWeightedRecord(champion);
+  return games / (games + KAPPA);
+}
+
+function canonicalChampionKey(name: string): string {
+  return name.trim().toLocaleLowerCase("en-US");
+}
+
+function getOverride(
+  overrides: ReadonlyMap<string, ScrimOverride>,
+  champ: string,
+  role: TeamRole | null | undefined
+): ScrimOverride | undefined {
+  const key = canonicalChampionKey(champ);
+  return (role ? overrides.get(`${key}|${role}`) : undefined) ?? overrides.get(`${key}|*`);
+}
+
+function overrideLogitDelta(logit: number, deltaPct: number): number {
+  if (!Number.isFinite(logit) || !Number.isFinite(deltaPct) || deltaPct === 0) return 0;
+  const probability = logisticWinProb(logit);
+  const target = clamp(probability + deltaPct / 100, 0.001, 0.999);
+  return Math.log(target / (1 - target)) - logit;
 }
 
 function logisticWinProb(logit: number): number {
@@ -293,8 +343,7 @@ function getPlayerPoolMap(
   const teamLookup = idx.teamPoolByPlayerRole.get(teamName);
   if (!teamLookup) return undefined;
   if (playerName) {
-    const byPlayer = teamLookup.get(playerName);
-    if (byPlayer && byPlayer.size > 0) return byPlayer;
+    return teamLookup.get(playerName);
   }
   if (role) return teamLookup.get(`ROLE:${role}`);
   return undefined;
@@ -330,23 +379,26 @@ function isStrictRoleEligible(
   oppPlayerGames: number
 ): boolean {
   const roleCount = c.roleCounts[role] ?? 0;
-  const share = roleCount / Math.max(1, c.games);
-  if (c.primaryRole === role && share >= 0.35) return true;
-  if (roleCount >= 10 && share >= 0.35) return true;
-  if (oppPlayerGames >= 4 && roleCount >= 4) return true;
-  return false;
+  if (c.games === 0) return c.primaryRole === role || c.flexRoles.includes(role);
+  const share = roleCount / c.games;
+  if (c.primaryRole === role) return true;
+  return c.flexRoles.includes(role) && roleCount >= 4 && share >= 0.15 && (oppPlayerGames === 0 || oppPlayerGames >= 4);
 }
 
-function metaReliabilityScore(
-  c: ChampionAggregate,
-  poolGames: number,
-  hasOverride: boolean
-): number {
-  const presenceBonus = Math.min(0.045, Math.log1p(c.games + c.bans) * 0.0085);
-  const lowSamplePenalty =
-    c.games < 12 && poolGames < 2 && !hasOverride ? -(1 - c.games / 12) * 0.075 : 0;
-  return presenceBonus + lowSamplePenalty;
+function isSafeBlindChampion(champion: ChampionAggregate, role: TeamRole): boolean {
+  const blindRecord = champion.p1BlindByRole?.[role];
+  return Boolean(
+    !SAFE_BLIND_ROLE_EXCLUSIONS.get(canonicalChampionKey(champion.name))?.has(role) &&
+    champion.primaryRole === role &&
+    champion.roleCounts[role] >= 12 &&
+    blindRecord &&
+    blindRecord.games >= 6 &&
+    Number.isFinite(blindRecord.wins) &&
+    Number.isFinite(blindRecord.games)
+  );
 }
+
+export { isSafeBlindChampion as isSafeBlindPick };
 
 function playerComfortTerm(poolHit: TeamPlayerPoolItem | undefined): number {
   if (!poolHit || poolHit.games <= 0) return 0;
@@ -361,29 +413,21 @@ function playerComfortTerm(poolHit: TeamPlayerPoolItem | undefined): number {
  * without ever returning NaN or Infinity.
  */
 function structuralCompScore(champs: readonly ChampionAggregate[]): number {
-  const n = champs.length;
-  if (n === 0) return 0;
+  if (champs.length === 0) return 0;
   let a0 = 0;
   let a1 = 0;
   let a2 = 0;
   let a3 = 0;
   let a4 = 0;
-  for (let i = 0; i < n; i += 1) {
+  for (let i = 0; i < champs.length; i += 1) {
     const ar = champs[i].archetype5;
-    a0 += ar[0] ?? 0.5;
-    a1 += ar[1] ?? 0.5;
-    a2 += ar[2] ?? 0.5;
-    a3 += ar[3] ?? 0.5;
-    a4 += ar[4] ?? 0.5;
+    a0 += (ar[0] ?? 0.5) - 0.5;
+    a1 += (ar[1] ?? 0.5) - 0.5;
+    a2 += (ar[2] ?? 0.5) - 0.5;
+    a3 += (ar[3] ?? 0.5) - 0.5;
+    a4 += (ar[4] ?? 0.5) - 0.5;
   }
-  const invN = 1 / n;
-  const engageScore = clamp(a0 * invN * 1.4, 0, 1);
-  const rangeScore = clamp(a1 * invN * 1.3, 0, 1);
-  const scaleScore = clamp(a2 * invN * 1.2, 0, 1);
-  const skirmishScore = clamp(a3 * invN * 1.25, 0, 1);
-  const pickScore = clamp(a4 * invN * 1.2, 0, 1);
-  const mean = (engageScore + rangeScore + scaleScore + skirmishScore + pickScore) * 0.2;
-  return (mean - 0.55) * 0.14;
+  return clamp((a0 * 1.4 + a1 * 1.3 + a2 * 1.2 + a3 * 1.25 + a4 * 1.2) / 5, -0.22, 0.22);
 }
 
 export function computeCompProfile(
@@ -559,35 +603,19 @@ function countOpenRoleOptions(
   role: TeamRole,
   teamName: string,
   availMask: Uint32Array,
-  idx: SolverIndexes
+  idx: SolverIndexes,
+  playerName?: string
 ): number {
-  const poolMap = getPlayerPoolMap(idx, teamName, role);
-  let comfortAvail = 0;
-  if (poolMap && poolMap.size > 0) {
-    for (const [chName, item] of poolMap.entries()) {
-      if (item.games < 1) continue;
-      const c = idx.champByName.get(chName);
-      if (c && hasBit(availMask, c.idx) && isStrictRoleEligible(c, role, item.games)) {
-        comfortAvail += 1;
-      }
-    }
-  }
-  if (poolMap && poolMap.size >= 2) return comfortAvail;
-
-  let proSafe = 0;
+  const poolMap = getPlayerPoolMap(idx, teamName, role, playerName);
+  if (playerName && !poolMap) return 0;
+  let safeCount = 0;
   const roleChamps = idx.champsByRole.get(role) ?? [];
-  for (let i = 0; i < roleChamps.length; i += 1) {
-    const c = roleChamps[i];
-    if (!hasBit(availMask, c.idx)) continue;
-    if (
-      isStrictRoleEligible(c, role, 0) &&
-      c.games >= 12 &&
-      ebRate(c.wins, c.games, 0.5, KAPPA) >= 0.49
-    ) {
-      proSafe += 1;
-    }
+  for (const champion of roleChamps) {
+    if (!hasBit(availMask, champion.idx) || !isSafeBlindChampion(champion, role)) continue;
+    if (playerName && (poolMap?.get(champion.name)?.games ?? 0) < 1) continue;
+    safeCount += 1;
   }
-  return Math.max(comfortAvail, Math.min(proSafe, 6));
+  return Math.min(safeCount, 6);
 }
 
 function computeLiveDraftWinProbInternal(
@@ -606,6 +634,7 @@ function computeLiveDraftWinProbInternal(
   let champMetaLogit = 0;
   let matchupSynergyLogit = 0;
   let comfortDeltaLogit = 0;
+  let scrimDeltaPct = 0;
 
   const burnedSet = burnedSetArg ?? new Set(board.burnedChamps);
   const bansSet =
@@ -627,13 +656,12 @@ function computeLiveDraftWinProbInternal(
     const c = idx.champByName.get(s.champ);
     if (!c) continue;
     blueChamps.push(c);
-    const wr = ebRate(c.wins, c.games, 0.5, KAPPA);
-    const rel = c.games / (c.games + KAPPA);
+    const wr = championRate(c);
+    const rel = championReliability(c);
     const gdTerm = clamp((c.avgGD14 * rel) / 4800, -0.045, 0.045);
     const lateBonus = board.gameNumber >= 3 ? clamp(c.lateWrDelta * 0.45, -0.025, 0.025) : 0;
     const poolHit = getPoolHit(idx, board.blueTeamName, c.name, s.role, s.playerName);
-    const ov = board.c9Side === "B" ? overrideMap.get(c.name) : undefined;
-    const relScore = metaReliabilityScore(c, poolHit?.games ?? 0, Boolean(ov));
+    const ov = board.c9Side === "B" ? getOverride(overrideMap, c.name, s.role) : undefined;
     const removedCnt = s.role
       ? countRemovedCounters(c.name, s.role, burnedSet, bansSet, idx)
       : 0;
@@ -641,9 +669,9 @@ function computeLiveDraftWinProbInternal(
       (wr - 0.5) * 1.15 +
       gdTerm +
       lateBonus +
-      (relScore - 0.015) * 0.55 +
       Math.min(0.06, removedCnt * 0.03);
-    comfortDeltaLogit += playerComfortTerm(poolHit) + (ov ? ov.deltaPct / 100 : 0);
+    comfortDeltaLogit += playerComfortTerm(poolHit);
+    if (ov) scrimDeltaPct += ov.deltaPct;
   }
 
   for (let i = 0; i < board.redPicks.length; i += 1) {
@@ -653,13 +681,12 @@ function computeLiveDraftWinProbInternal(
     const c = idx.champByName.get(s.champ);
     if (!c) continue;
     redChamps.push(c);
-    const wr = ebRate(c.wins, c.games, 0.5, KAPPA);
-    const rel = c.games / (c.games + KAPPA);
+    const wr = championRate(c);
+    const rel = championReliability(c);
     const gdTerm = clamp((c.avgGD14 * rel) / 4800, -0.045, 0.045);
     const lateBonus = board.gameNumber >= 3 ? clamp(c.lateWrDelta * 0.45, -0.025, 0.025) : 0;
     const poolHit = getPoolHit(idx, board.redTeamName, c.name, s.role, s.playerName);
-    const ov = board.c9Side === "R" ? overrideMap.get(c.name) : undefined;
-    const relScore = metaReliabilityScore(c, poolHit?.games ?? 0, Boolean(ov));
+    const ov = board.c9Side === "R" ? getOverride(overrideMap, c.name, s.role) : undefined;
     const removedCnt = s.role
       ? countRemovedCounters(c.name, s.role, burnedSet, bansSet, idx)
       : 0;
@@ -667,9 +694,9 @@ function computeLiveDraftWinProbInternal(
       (wr - 0.5) * 1.15 +
       gdTerm +
       lateBonus +
-      (relScore - 0.015) * 0.55 +
       Math.min(0.06, removedCnt * 0.03);
-    comfortDeltaLogit -= playerComfortTerm(poolHit) + (ov ? ov.deltaPct / 100 : 0);
+    comfortDeltaLogit -= playerComfortTerm(poolHit);
+    if (ov) scrimDeltaPct -= ov.deltaPct;
   }
 
   for (let i = 0; i < ROLES.length; i += 1) {
@@ -702,49 +729,40 @@ function computeLiveDraftWinProbInternal(
   matchupSynergyLogit += (structuralCompScore(blueChamps) - structuralCompScore(redChamps)) * 0.55;
 
   let fearlessSqueezeLogit = 0;
-  const blueOpen = openRoles(board.bluePicks);
-  const redOpen = openRoles(board.redPicks);
+  const teamSqueezeScore = (slots: readonly DraftSlotAssignment[], teamName: string) => {
+    return ROLES.reduce((sum, role) => {
+      const slotPlayer = slots.find((slot) => slot.role === role)?.playerName;
+      const options = countOpenRoleOptions(role, teamName, availMask, idx, slotPlayer);
+      return sum + (options === 0 ? -0.035 : options === 1 ? -0.022 : options === 2 ? -0.012 : 0);
+    }, 0) / ROLES.length;
+  };
+  fearlessSqueezeLogit +=
+    teamSqueezeScore(board.bluePicks, board.blueTeamName) -
+    teamSqueezeScore(board.redPicks, board.redTeamName);
+  const banPressure = (
+    bans: readonly (string | null)[],
+    targetSlots: readonly DraftSlotAssignment[],
+    targetTeamName: string
+  ) => bans.reduce((sum, ban) => {
+    if (!ban) return sum;
+    const targetPressure = ROLES.reduce((roleMax, role) => {
+      const playerName = targetSlots.find((slot) => slot.role === role)?.playerName;
+      const hit = getPoolHit(idx, targetTeamName, ban, role, playerName);
+      return Math.max(roleMax, hit && hit.games >= 2 ? Math.min(2, hit.games / 4) : 0);
+    }, 0);
+    return sum + targetPressure * 0.012;
+  }, 0);
+  fearlessSqueezeLogit +=
+    banPressure(board.blueBans, board.redPicks, board.redTeamName) -
+    banPressure(board.redBans, board.bluePicks, board.blueTeamName);
 
-  for (const r of blueOpen) {
-    const opts = countOpenRoleOptions(r, board.blueTeamName, availMask, idx);
-    if (opts === 0) fearlessSqueezeLogit -= 0.035;
-    else if (opts === 1) fearlessSqueezeLogit -= 0.022;
-    else if (opts === 2) fearlessSqueezeLogit -= 0.012;
-  }
-  for (const r of redOpen) {
-    const opts = countOpenRoleOptions(r, board.redTeamName, availMask, idx);
-    if (opts === 0) fearlessSqueezeLogit += 0.035;
-    else if (opts === 1) fearlessSqueezeLogit += 0.022;
-    else if (opts === 2) fearlessSqueezeLogit += 0.012;
-  }
-
-  for (const ban of board.blueBans) {
-    if (!ban) continue;
-    for (const r of redOpen) {
-      const hit = getPoolHit(idx, board.redTeamName, ban, r);
-      if (hit && hit.games >= 2) {
-        fearlessSqueezeLogit += 0.012 * Math.min(2, hit.games / 4);
-        break;
-      }
-    }
-  }
-  for (const ban of board.redBans) {
-    if (!ban) continue;
-    for (const r of blueOpen) {
-      const hit = getPoolHit(idx, board.blueTeamName, ban, r);
-      if (hit && hit.games >= 2) {
-        fearlessSqueezeLogit -= 0.012 * Math.min(2, hit.games / 4);
-        break;
-      }
-    }
-  }
-
-  const totalLogit =
+  const baseLogit =
     sideBiasLogit +
     champMetaLogit +
     matchupSynergyLogit +
     comfortDeltaLogit +
     fearlessSqueezeLogit;
+  const totalLogit = baseLogit + overrideLogitDelta(baseLogit, scrimDeltaPct);
   const prob = clamp(logisticWinProb(totalLogit), 0.28, 0.72);
   const blueWinPct = round1(prob * 100);
   const redWinPct = round1(100 - blueWinPct);
@@ -764,6 +782,7 @@ function computeLiveDraftWinProbInternal(
       matchupSynergyPct: round1(matchupSynergyLogit * scale),
       comfortDeltaPct: round1(comfortDeltaLogit * scale),
       fearlessSqueezePct: round1(fearlessSqueezeLogit * scale),
+      scrimOverridePct: round1((logisticWinProb(totalLogit) - logisticWinProb(baseLogit)) * 100),
     },
   };
 }
@@ -775,7 +794,9 @@ export function computeLiveDraftWinProb(
 ): LiveDraftWinProb {
   const idx = getIndexes(data);
   const overrideMap = new Map<string, ScrimOverride>();
-  for (const ov of scrimOverrides) overrideMap.set(ov.champ, ov);
+  for (const ov of normalizeScrimOverrides(scrimOverrides, data.champions)) {
+    overrideMap.set(`${canonicalChampionKey(ov.champ)}|${ov.role ?? "*"}`, ov);
+  }
 
   const currentPicks = [
     ...board.bluePicks.map((s) => s.champ).filter((x): x is string => Boolean(x)),
@@ -806,6 +827,7 @@ function evaluateBoard(
   let logit = c9Side === "B" ? blueSideEdge : -blueSideEdge;
   let totalHits = 0;
   let totalN = 0;
+  let scrimDeltaPct = 0;
 
   const c9Champs: ChampionAggregate[] = [];
   const oppChamps: ChampionAggregate[] = [];
@@ -819,22 +841,19 @@ function evaluateBoard(
     const c = idx.champByName.get(s.champ);
     if (!c) continue;
     c9Champs.push(c);
-    const wr = ebRate(c.wins, c.games, 0.5, KAPPA);
-    const rel = c.games / (c.games + KAPPA);
+    const wr = championRate(c);
+    const rel = championReliability(c);
     const gdTerm = clamp((c.avgGD14 * rel) / 4800, -0.045, 0.045);
     const lateBonus = gameNumber >= 3 ? clamp(c.lateWrDelta * 0.45, -0.025, 0.025) : 0;
     const poolHit = getPoolHit(idx, c9TeamName, c.name, s.role, s.playerName);
-    const ov = overrideMap.get(c.name);
-    const relScore = metaReliabilityScore(c, poolHit?.games ?? 0, Boolean(ov));
+    const ov = getOverride(overrideMap, c.name, s.role);
     const comfort = playerComfortTerm(poolHit);
-    const ovDelta = ov ? ov.deltaPct / 100 : 0;
     logit +=
       (wr - 0.5) * 1.15 +
       gdTerm +
       lateBonus +
-      (relScore - 0.015) * 0.55 +
-      comfort +
-      ovDelta;
+      comfort;
+    if (ov) scrimDeltaPct += ov.deltaPct;
     totalHits += c.wins;
     totalN += c.games;
   }
@@ -846,14 +865,13 @@ function evaluateBoard(
     const c = idx.champByName.get(s.champ);
     if (!c) continue;
     oppChamps.push(c);
-    const wr = ebRate(c.wins, c.games, 0.5, KAPPA);
-    const rel = c.games / (c.games + KAPPA);
+    const wr = championRate(c);
+    const rel = championReliability(c);
     const gdTerm = clamp((c.avgGD14 * rel) / 4800, -0.045, 0.045);
     const lateBonus = gameNumber >= 3 ? clamp(c.lateWrDelta * 0.45, -0.025, 0.025) : 0;
     const poolHit = getPoolHit(idx, oppTeamName, c.name, s.role, s.playerName);
-    const relScore = metaReliabilityScore(c, poolHit?.games ?? 0, false);
     const comfort = playerComfortTerm(poolHit);
-    logit -= (wr - 0.5) * 1.15 + gdTerm + lateBonus + (relScore - 0.015) * 0.55 + comfort;
+    logit -= (wr - 0.5) * 1.15 + gdTerm + lateBonus + comfort;
   }
 
   for (let i = 0; i < ROLES.length; i += 1) {
@@ -890,7 +908,7 @@ function evaluateBoard(
 
   logit += (structuralCompScore(c9Champs) - structuralCompScore(oppChamps)) * 0.55;
 
-  const prob = clamp(logisticWinProb(logit), 0.28, 0.72);
+  const prob = clamp(logisticWinProb(logit + overrideLogitDelta(logit, scrimDeltaPct)), 0.28, 0.72);
   return { prob, hits: totalHits, sampleN: totalN };
 }
 
@@ -962,7 +980,6 @@ function detectPinchAlerts(
     const poolMap = getPlayerPoolMap(idx, oppTeamName, role, slotPlayer);
 
     const roleChamps = idx.champsByRole.get(role) ?? [];
-    const availComfort: Array<{ name: string; games: number }> = [];
     const safeBlinds: Array<{ name: string; score: number }> = [];
 
     for (let i = 0; i < roleChamps.length; i += 1) {
@@ -972,26 +989,18 @@ function detectPinchAlerts(
       const oppGames = poolHit?.games ?? 0;
       if (!isStrictRoleEligible(c, role, oppGames)) continue;
 
-      if (poolHit && poolHit.games >= 1) {
-        availComfort.push({ name: c.name, games: poolHit.games });
-      }
-      const blindWr = ebRate(c.p1BlindWins, c.p1BlindGames, 0.48, 8);
-      if ((c.p1BlindGames >= 6 && blindWr >= 0.49) || (poolHit && poolHit.games >= 2)) {
+      if (isSafeBlindChampion(c, role) && (!slotPlayer || poolHit?.games)) {
         safeBlinds.push({
           name: c.name,
-          score: (poolHit?.games ?? 0) * 10 + c.p1BlindGames + c.games * 0.1,
+          score: (poolHit?.games ?? 0) * 10 + (c.p1BlindByRole?.[role]?.games ?? 0) + c.games * 0.1,
         });
       }
     }
 
-    availComfort.sort((a, b) => b.games - a.games);
     safeBlinds.sort((a, b) => b.score - a.score);
 
-    const hasTrackedPool = Boolean(poolMap && poolMap.size >= 3);
-    const effectiveCount = hasTrackedPool ? availComfort.length : safeBlinds.length;
-    const topOptions = (
-      availComfort.length > 0 ? availComfort.map((x) => x.name) : safeBlinds.map((x) => x.name)
-    ).slice(0, 3);
+    const effectiveCount = countOpenRoleOptions(role, oppTeamName, availMask, idx, slotPlayer);
+    const topOptions = safeBlinds.slice(0, 3).map((champion) => champion.name);
 
     if (effectiveCount <= 2) {
       alerts.push({
@@ -1113,8 +1122,7 @@ export function applyBranchBBanPreview(
   targets: readonly string[] | null
 ): DraftBoardState {
   if (!targets?.length) return board;
-  const enemySide = board.c9Side === "B" ? "R" : "B";
-  const bans = enemySide === "B" ? board.blueBans : board.redBans;
+  const bans = board.c9Side === "B" ? board.blueBans : board.redBans;
   const openPhase2Slots = [3, 4].filter((slotIndex) => !bans[slotIndex]);
   if (openPhase2Slots.length === 0) return board;
 
@@ -1141,14 +1149,15 @@ export function applyBranchBBanPreview(
   }
 
   if (!previewedAny) return board;
-  return enemySide === "B"
+  return board.c9Side === "B"
     ? { ...board, blueBans: previewBans }
     : { ...board, redBans: previewBans };
 }
 
 export function simulateNextGamePoolSqueeze(
   board: DraftBoardState,
-  opponentTeam: TeamAggregate | undefined
+  opponentTeam: TeamAggregate | undefined,
+  champions: readonly ChampionAggregate[]
 ): NextGamePoolSqueeze | null {
   if (board.gameNumber >= 5) return null;
 
@@ -1180,10 +1189,14 @@ export function simulateNextGamePoolSqueeze(
 
     const comfortChamps = new Set<string>();
     const safeBlindChamps = new Set<string>();
+    const champByName = new Map(champions.map((champion) => [champion.name, champion]));
     for (const item of player.pool) {
       if (!item.champ || item.games <= 0 || burned.has(item.champ)) continue;
       comfortChamps.add(item.champ);
-      if (item.p1BlindGames > 0) safeBlindChamps.add(item.champ);
+      const champion = champByName.get(item.champ);
+      if (item.p1BlindGames > 0 && champion && isSafeBlindChampion(champion, role)) {
+        safeBlindChamps.add(item.champ);
+      }
     }
     return {
       role,
@@ -1219,8 +1232,8 @@ export function runChokepointSolver(
   const oppTeam = idx.teamByName.get(oppTeamName);
 
   const overrideMap = new Map<string, ScrimOverride>();
-  for (const ov of scrimOverrides) {
-    overrideMap.set(ov.champ, ov);
+  for (const ov of normalizeScrimOverrides(scrimOverrides, data.champions)) {
+    overrideMap.set(`${canonicalChampionKey(ov.champ)}|${ov.role ?? "*"}`, ov);
   }
 
   const currentPicks = [
@@ -1253,16 +1266,8 @@ export function runChokepointSolver(
   const baseCompProfile = computeCompProfile(c9Slots, idx);
 
   const c9OpenRoles = openRoles(c9Slots);
-  const targetSlot =
-    board.activeTarget.side === board.c9Side && board.activeTarget.kind === "pick"
-      ? c9Slots[board.activeTarget.slotIndex]
-      : undefined;
   const preferredRoles: TeamRole[] =
-    targetSlot?.role && c9OpenRoles.includes(targetSlot.role)
-      ? [targetSlot.role, ...c9OpenRoles.filter((r) => r !== targetSlot.role)]
-      : c9OpenRoles.length > 0
-      ? c9OpenRoles
-      : ["JGL", "MID", "TOP", "BOT", "SUP"];
+    c9OpenRoles.length > 0 ? c9OpenRoles : ["JGL", "MID", "TOP", "BOT", "SUP"];
 
   const currentC9LegalBase = c9Slots
     .filter((s): s is { champ: string; role: TeamRole; flex?: boolean } => Boolean(s.champ && s.role))
@@ -1292,20 +1297,16 @@ export function runChokepointSolver(
     const slotPlayer = c9Slots.find((s) => !s.champ && s.role === legalRole)?.playerName;
     const poolHit = getPoolHit(idx, c9TeamName, c.name, legalRole, slotPlayer);
     const comfortBonus = playerComfortTerm(poolHit);
-    const ov = overrideMap.get(c.name);
+    const ov = getOverride(overrideMap, c.name, legalRole);
     const ovBonus = ov ? ov.deltaPct / 100 : 0;
 
-    const baseWr = ebRate(c.wins, c.games, 0.5, KAPPA);
-    const rel = c.games / (c.games + KAPPA);
-    const relScore = metaReliabilityScore(c, poolHit?.games ?? 0, Boolean(ov));
-    const roleMatchBonus = targetSlot?.role === legalRole ? 0.012 : 0;
+    const baseWr = championRate(c);
+    const rel = championReliability(c);
     const removedCnt = countRemovedCounters(c.name, legalRole, burnedSet, bansSet, idx);
     const priorScore =
       baseWr +
-      relScore +
       comfortBonus +
       ovBonus +
-      roleMatchBonus +
       Math.min(0.025, removedCnt * 0.012) +
       clamp((c.avgGD14 * rel) / 4500, -0.035, 0.035);
 
@@ -1471,6 +1472,7 @@ export function runChokepointSolver(
         if (!hasBit(curMask, mv.idx)) continue;
         ranAny = true;
         const prevSlot = curOpp[resolvedSlotIdx];
+        const opponentPoolHit = getPoolHit(idx, oppTeamName, mv.name, role, prevSlot?.playerName);
         clearBit(curMask, mv.idx);
         curOpp[resolvedSlotIdx] = { ...prevSlot, champ: mv.name, role };
         oppIdxList.push(mv.idx);
@@ -1489,7 +1491,7 @@ export function runChokepointSolver(
         curOpp[resolvedSlotIdx] = prevSlot;
         setBit(curMask, mv.idx);
         if (child.floor < minFloor) minFloor = child.floor;
-        const w = mv.games + 1;
+        const w = (opponentPoolHit?.games ?? 0) + 1;
         weightedCeiling += child.ceiling * w;
         weightSum += w;
         if (minFloor < beta) beta = minFloor;
@@ -1543,7 +1545,6 @@ export function runChokepointSolver(
   const patchMajor: "15.x" | "16.x" = board.patch.startsWith("15") ? "15.x" : "16.x";
   const patchObj = data.patchObjectives[patchMajor];
   const oppOpen = openRoles(oppSlots);
-  const baseLookaheadPct = round1(baseEval.prob * 100);
 
   const c9LockedCount = c9Slots.filter((s) => Boolean(s.champ)).length;
   const oppLockedCount = oppSlots.filter((s) => Boolean(s.champ)).length;
@@ -1562,12 +1563,7 @@ export function runChokepointSolver(
     clearBit(nextMask, cand.champ.idx);
 
     const roleSlotIdx = c9Slots.findIndex((s) => !s.champ && s.role === cand.role);
-    const targetIdx =
-      roleSlotIdx >= 0
-        ? roleSlotIdx
-        : board.activeTarget.side === board.c9Side && board.activeTarget.kind === "pick"
-        ? board.activeTarget.slotIndex
-        : c9Slots.findIndex((s) => !s.champ);
+    const targetIdx = roleSlotIdx >= 0 ? roleSlotIdx : c9Slots.findIndex((s) => !s.champ);
     const slotIdx = targetIdx >= 0 ? targetIdx : 0;
 
     const nextC9 = c9Slots.map((s, i) =>
@@ -1603,19 +1599,15 @@ export function runChokepointSolver(
       overrideMap
     );
 
-    const lookaheadBlendedPct = clamp(dual.floor * 0.52 + dual.ceiling * 0.48, 0.28, 0.72) * 100;
-    const rawDelta =
-      (ev.prob - baseEval.prob) * 100 +
-      (lookaheadBlendedPct - baseLookaheadPct) * 0.35;
-    const winDeltaPct = round1(clamp(rawDelta, -5.5, 5.5));
-    const winProbPct = round1(clamp(liveWinProb.c9WinPct + winDeltaPct, 28, 72));
+    const winDeltaPct = round2((ev.prob - baseEval.prob) * 100);
+    const winProbPct = round2(ev.prob * 100);
     const remAfterPick = openRoles(nextC9).length + oppOpen.length;
     const floorSpread =
       remAfterPick > 0 ? Math.max(0.5, (ev.prob - Math.min(ev.prob, dual.floor)) * 100) : 0;
     const ceilSpread =
       remAfterPick > 0 ? Math.max(0.6, (Math.max(ev.prob, dual.ceiling) - ev.prob) * 100) : 0;
-    const safeFloorPct = round1(clamp(winProbPct - floorSpread, 25, winProbPct));
-    const punishCeilingPct = round1(clamp(winProbPct + ceilSpread, winProbPct, 74));
+    const safeFloorPct = round2(clamp(winProbPct - floorSpread, 25, winProbPct));
+    const punishCeilingPct = round2(clamp(winProbPct + ceilSpread, winProbPct, 74));
 
     const c9OpeningSector = topSector(cand.champ.earlySectors, cand.role);
     const cwSector = topSector(cand.champ.cwSectors, cand.role);
@@ -1631,7 +1623,8 @@ export function runChokepointSolver(
         let bestRole = oppOpen[0];
         let fewestOpts = Infinity;
         for (const r of oppOpen) {
-          const opts = countOpenRoleOptions(r, oppTeamName, nextMask, idx);
+          const rolePlayer = oppSlots.find((slot) => !slot.champ && slot.role === r)?.playerName;
+          const opts = countOpenRoleOptions(r, oppTeamName, nextMask, idx, rolePlayer);
           if (opts < fewestOpts) {
             fewestOpts = opts;
             bestRole = r;
@@ -1654,6 +1647,10 @@ export function runChokepointSolver(
     let branchBlind = "";
     let branchHold = "";
     let afterBanSafe = 0;
+    const c9Bans = board.c9Side === "B" ? board.blueBans : board.redBans;
+    const totalBansFilled = [...board.blueBans, ...board.redBans].filter(Boolean).length;
+    const hasOpenC9Phase2Ban = [3, 4].some((slotIndex) => !c9Bans[slotIndex]);
+    const mayRecommendPhase2Bans = totalBansFilled < 10 && hasOpenC9Phase2Ban;
 
     if (!enemyTargetRole) {
       branchBlind = `Opponent draft locked (5/5) → Lock ${cand.champ.name} to counter-close ${sectorLabel(c9OpeningSector)}`;
@@ -1667,16 +1664,24 @@ export function runChokepointSolver(
         idx,
         cand.champ.name
       );
-      branchBanTargets = banCandidates.slice(0, 2).map((b) => b.champ);
-      const oppSafeCount = countOpenRoleOptions(enemyTargetRole, oppTeamName, nextMask, idx);
-      afterBanSafe = Math.max(0, oppSafeCount - branchBanTargets.length);
+      branchBanTargets = mayRecommendPhase2Bans ? banCandidates.slice(0, 2).map((b) => b.champ) : [];
+      const enemyRolePlayer = oppSlots.find((slot) => !slot.champ && slot.role === enemyTargetRole)?.playerName;
+      const oppSafeCount = countOpenRoleOptions(enemyTargetRole, oppTeamName, nextMask, idx, enemyRolePlayer);
+      const postBanMask = cloneBitmask(nextMask);
+      for (const champName of branchBanTargets) {
+        const champion = idx.champByName.get(champName);
+        if (champion) clearBit(postBanMask, champion.idx);
+      }
+      afterBanSafe = countOpenRoleOptions(enemyTargetRole, oppTeamName, postBanMask, idx, enemyRolePlayer);
 
       const primaryEnemyTarget = branchBanTargets[0] ?? enemyTargetRole;
       branchBlind = `If ${oppTeamName} blinds ${primaryEnemyTarget} (${enemyTargetRole}) → Lock ${cand.champ.name} to claim ${sectorLabel(c9OpeningSector)}`;
-      branchHold = `If ${oppTeamName} holds ${enemyTargetRole} to Phase 2 → Ban ${branchBanTargets.join(" + ") || `top available ${enemyTargetRole}`} to drop their ${enemyTargetRole} safe pool to ${afterBanSafe}`;
+      branchHold = mayRecommendPhase2Bans
+        ? `If ${oppTeamName} holds ${enemyTargetRole} to Phase 2 → Ban ${branchBanTargets.join(" + ") || `top available ${enemyTargetRole}`} to drop their ${enemyTargetRole} safe pool to ${afterBanSafe}`
+        : `Phase-2 bans are complete; keep ${enemyTargetRole} covered with ${oppSafeCount} safe blind${oppSafeCount === 1 ? "" : "s"}`;
     }
 
-    const candWrPct = Math.round(ebRate(cand.champ.wins, cand.champ.games, 0.5, KAPPA) * 100);
+    const candWrPct = Math.round(championRate(cand.champ) * 100);
     const gdSign = cand.champ.avgGD14 >= 0 ? "+" : "";
     const objName =
       c9OpeningSector === "TOP_RIVER" || c9OpeningSector === "TOP_LANE" ? "Voidgrubs" : "Dragon";
@@ -1816,7 +1821,7 @@ export function runChokepointSolver(
       const oppComfortRate = oppHit && oppPlayerGames > 0 ? oppHit.games / oppPlayerGames : 0;
       const unbannedGames = Math.max(20, idx.totalProGames - cand.champ.bans);
       const globalContestRate = cand.champ.games / unbannedGames;
-      const oppSafeLeft = countOpenRoleOptions(cand.role, oppTeamName, availMask, idx);
+      const oppSafeLeft = countOpenRoleOptions(cand.role, oppTeamName, nextMask, idx, oppRolePlayer);
       const pinchBoost = oppSafeLeft <= 1 ? 0.14 : oppSafeLeft === 2 ? 0.07 : 0;
       const rawSteal = clamp(
         globalContestRate * 1.25 + oppComfortRate * 0.75 + pinchBoost,
@@ -1845,7 +1850,31 @@ export function runChokepointSolver(
         ? `Final Game 5 (${board.burnedChamps.length} burned): locking ${cand.champ.name} leaves ${oppTeamName} ${enemyTargetRole ? `${afterBanSafe} ${enemyTargetRole} safe picks` : "zero open pivots"}.`
         : `Bo5 Ripple: ${board.burnedChamps.length} burned now → ~${nextBurnedCount} burned by Game ${board.gameNumber + 1}; locking ${cand.champ.name} & pinching ${enemyTargetRole ?? "flex"} squeezes ${oppTeamName}'s late-series pool.`;
 
-    const ov = overrideMap.get(cand.champ.name);
+    const ov = getOverride(overrideMap, cand.champ.name, cand.role);
+    const roleOverrideKey = `${canonicalChampionKey(cand.champ.name)}|${cand.role}`;
+    const wildcardOverrideKey = `${canonicalChampionKey(cand.champ.name)}|*`;
+    const withoutCandidateOverride = new Map(overrideMap);
+    withoutCandidateOverride.delete(overrideMap.has(roleOverrideKey) ? roleOverrideKey : wildcardOverrideKey);
+    const withoutCandidateOverrideEval = ov
+      ? evaluateBoard(
+          nextC9,
+          oppSlots,
+          board.c9Side,
+          c9TeamName,
+          oppTeamName,
+          board.gameNumber,
+          data,
+          idx,
+          withoutCandidateOverride
+        )
+      : null;
+    const candidatePoolHit = getPoolHit(
+      idx,
+      c9TeamName,
+      cand.champ.name,
+      cand.role,
+      c9Slots.find((slot) => !slot.champ && slot.role === cand.role)?.playerName
+    );
 
     return {
       champ: cand.champ.name,
@@ -1858,8 +1887,14 @@ export function runChokepointSolver(
       punishCeilingPct,
       hits: cand.champ.wins,
       sampleN: cand.champ.games,
+      playerHits: candidatePoolHit?.wins ?? 0,
+      playerSampleN: candidatePoolHit?.games ?? 0,
       isSmallSampleFallback: cand.champ.games < 8 || ev.sampleN < 12,
       scrimAdjusted: Boolean(ov),
+      scrimMode: ov?.mode ?? null,
+      scrimDeltaPct: withoutCandidateOverrideEval
+        ? round2((ev.prob - withoutCandidateOverrideEval.prob) * 100)
+        : null,
       branchTargetRole: enemyTargetRole,
       branchBanTargets,
       branchBlind,
@@ -1881,6 +1916,7 @@ export function runChokepointSolver(
           : `${oppTeamName} Draft Counter-Closed`,
         supportEvidenceN: cand.champ.games,
         supportWins: cand.champ.wins,
+        supportScope: "GLOBAL_CHAMPION" as const,
         controlWardSector: cwSector,
         objectiveLabel: patchObj.atakhan.count > 0 ? "Grubs / Atakhan Meta" : "Grubs / Dragon Tempo",
         objectiveClockText: `Grubs ${formatClock(patchObj.voidgrubs.medianClockSec)} · Drag ${formatClock(patchObj.dragons.medianClockSec)}`,
@@ -1889,7 +1925,13 @@ export function runChokepointSolver(
     };
   });
 
-  scoredCandidates.sort((a, b) => b.winProbPct - a.winProbPct);
+  scoredCandidates.sort(
+    (a, b) =>
+      b.winProbPct - a.winProbPct ||
+      b.winDeltaPct - a.winDeltaPct ||
+      a.champ.localeCompare(b.champ) ||
+      a.role.localeCompare(b.role)
+  );
   const top3: SolverCandidate[] = scoredCandidates.slice(0, 3).map((c, i) => ({
     ...c,
     rank: (i + 1) as 1 | 2 | 3,
@@ -1903,14 +1945,10 @@ export function runChokepointSolver(
     BOT_RIVER: 0,
     BOT_LANE: 0,
   };
-  let lockedGamesN = 0;
-  let lockedWinsN = 0;
   for (const s of c9Slots) {
     if (!s.champ) continue;
     const c = idx.champByName.get(s.champ);
     if (!c) continue;
-    lockedGamesN += c.games;
-    lockedWinsN += c.wins;
     (Object.keys(lockedSectors) as SectorKey[]).forEach((k) => {
       lockedSectors[k] += c.earlySectors[k] ?? 0;
     });
@@ -1930,8 +1968,9 @@ export function runChokepointSolver(
       oppLockedCount >= 5
         ? `${oppTeamName} 5-Man Draft Locked`
         : `${oppTeamName} Setup Contested`,
-    supportEvidenceN: lockedGamesN,
-    supportWins: lockedWinsN,
+    supportEvidenceN: 0,
+    supportWins: 0,
+    supportScope: "NONE",
     controlWardSector: lockedOpeningSector,
     objectiveLabel: patchObj.atakhan.count > 0 ? "Grubs / Atakhan Meta" : "Grubs / Dragon Tempo",
     objectiveClockText: `Grubs ${formatClock(patchObj.voidgrubs.medianClockSec)} · Drag ${formatClock(patchObj.dragons.medianClockSec)}`,
@@ -1940,6 +1979,49 @@ export function runChokepointSolver(
 
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const baseWinProbPct = liveWinProb.c9WinPct;
+  const bluePickCount = board.bluePicks.filter((slot) => Boolean(slot.champ)).length;
+  const redPickCount = board.redPicks.filter((slot) => Boolean(slot.champ)).length;
+  const draftComplete = bluePickCount === 5 && redPickCount === 5;
+  const nextTurn = getNextDraftTurn(
+    board.blueBans,
+    board.redBans,
+    board.bluePicks,
+    board.redPicks,
+    board.firstPickSide ?? "blue"
+  );
+  const banRecommendations: BanRecommendation[] = [];
+  if (nextTurn?.kind === "ban") {
+    const targetSide: TeamSide = nextTurn.side === "B" ? "R" : "B";
+    const targetSlots = targetSide === "B" ? board.bluePicks : board.redPicks;
+    const targetTeamName = targetSide === "B" ? board.blueTeamName : board.redTeamName;
+    const scoredBans = new Map<string, { recommendation: BanRecommendation; score: number }>();
+    for (const role of openRoles(targetSlots)) {
+      const targets = getOpponentRoleBanTargets(role, targetSlots, targetTeamName, availMask, idx);
+      for (const target of targets.slice(0, 3)) {
+        const key = `${target.champ}|${role}`;
+        scoredBans.set(key, {
+          recommendation: {
+            actingSide: nextTurn.side,
+            banSlotIndex: nextTurn.slotIndex,
+            champ: target.champ,
+            role,
+            opponentGames: target.oppGames,
+            opponentWins: target.oppWins,
+            label: target.oppGames > 0
+              ? `Ban ${target.champ} · ${targetTeamName} ${role} (${target.oppWins}W-${target.oppGames - target.oppWins}L, n=${target.oppGames})`
+              : `Ban ${target.champ} · ${targetTeamName} ${role} comfort`,
+          },
+          score: target.score,
+        });
+      }
+    }
+    banRecommendations.push(
+      ...[...scoredBans.values()]
+        .sort((a, b) => b.score - a.score || a.recommendation.champ.localeCompare(b.recommendation.champ))
+        .slice(0, 3)
+        .map((item) => item.recommendation)
+    );
+  }
 
   return {
     elapsedMs: Math.round((t1 - t0) * 100) / 100,
@@ -1954,6 +2036,9 @@ export function runChokepointSolver(
     punishCeilingPct: top3[0]?.punishCeilingPct ?? baseWinProbPct,
     pinchAlerts,
     duoFractures,
+    draftComplete,
+    nextTurn,
+    banRecommendations,
     candidates: top3,
   };
 }

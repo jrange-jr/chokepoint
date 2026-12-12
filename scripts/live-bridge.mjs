@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
+import { getLiveBridgeCorsHeaders } from "./live-bridge-cors.mjs";
 
 const PORT = Number(process.env.CHOKEPOINT_BRIDGE_PORT || 4141);
 const HOST = "127.0.0.1";
@@ -228,14 +229,13 @@ async function main() {
   const clients = new Set();
   let lastSnapshotJson = "";
 
-  const corsHeaders = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Allow-Private-Network": "true",
-  };
-
   const server = http.createServer((req, res) => {
+    const corsHeaders = getLiveBridgeCorsHeaders(req.headers.origin);
+    if (!corsHeaders) {
+      res.writeHead(403, { Vary: "Origin" });
+      res.end("Origin not allowed");
+      return;
+    }
     if (req.method === "OPTIONS") {
       res.writeHead(204, corsHeaders);
       res.end();

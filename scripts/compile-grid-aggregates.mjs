@@ -42,8 +42,9 @@ const AP_CHAMPIONS = new Set([
   "zoe", "zyra",
 ]);
 const MIXED_DAMAGE_CHAMPIONS = new Set([
-  "corki", "ezreal", "jhin", "kai'sa", "kayle", "kog'maw", "miss fortune", "shaco", "varus",
+  "corki", "ezreal", "kai'sa", "kayle", "kog'maw", "shaco", "twitch", "varus", "volibear", "yone", "zeri",
 ]);
+const AD_CHAMPIONS = new Set(["jhin", "miss fortune"]);
 const ENCHANTER_CHAMPIONS = new Set([
   "janna", "karma", "lulu", "milio", "nami", "renata glasc", "seraphine", "soraka", "yuumi",
 ]);
@@ -371,6 +372,9 @@ async function main() {
     const aggregate = JSON.parse(fs.readFileSync(OUT_PATH, "utf8"));
     for (const champion of aggregate.champions) {
       const lowerName = champion.name.toLowerCase();
+      if (AP_CHAMPIONS.has(lowerName)) champion.damageType = "AP";
+      else if (MIXED_DAMAGE_CHAMPIONS.has(lowerName)) champion.damageType = "MIXED";
+      else if (AD_CHAMPIONS.has(lowerName)) champion.damageType = "AD";
       const roleEntries = Object.entries(champion.roleCounts || {});
       const roleCount = champion.games || 0;
       const secondaryRoles = roleCount === 0
@@ -1442,6 +1446,8 @@ async function main() {
         ? "AP"
         : MIXED_DAMAGE_CHAMPIONS.has(lowerName)
           ? "MIXED"
+          : AD_CHAMPIONS.has(lowerName)
+            ? "AD"
           : ddProf.damageType;
 
       const avgGD14 = Math.round(c.gd14Sum / g);
