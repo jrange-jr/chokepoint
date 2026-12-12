@@ -1,6 +1,6 @@
 # JR // CHOKEPOINT — Hard Fearless Draft & Macro Desk
 
-**Live App:** [https://chokepoint-tau.vercel.app](https://chokepoint-tau.vercel.app) · **Source:** [https://github.com/jrange-jr/chokepoint](https://github.com/jrange-jr/chokepoint) · **License:** `AGPL-3.0-only`
+**Live App:** [https://chokepoint-jr.vercel.app](https://chokepoint-jr.vercel.app) · **Source:** [https://github.com/jrange-jr/chokepoint](https://github.com/jrange-jr/chokepoint) · **License:** `AGPL-3.0-only`
 
 **JR // CHOKEPOINT** is a 100% client-side, deterministic Hard Fearless League of Legends draft & GRID macro desk built for **Cloud9 Kia** coaching staffs. It boots directly into real Game 4–5 Hard Fearless match-point scenarios compiled from **745 pro LoL series** (`1,737` games, patches `15.1`–`16.17`, including `53` Cloud9 Kia series) and computes **Safe Floor vs. Punish Ceiling** draft calls, **2-Branch Phase-2 Pinch Scripts**, **Live Draft Win-Rate Impact**, and **counterfactual Summoner's Rift early-map projections** in **`<20ms`** at **`$0.00` API cost**.
 
