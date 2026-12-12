@@ -1,7 +1,14 @@
 const GOLD_DEFICIT_THRESHOLD = 1500;
 
 export function getTeamGoldSnapshotAt14(gameState) {
-  if (gameState?.clock?.currentSeconds !== 840 || !Array.isArray(gameState.teams) || gameState.teams.length !== 2) {
+  const clock = gameState?.clock?.currentSeconds;
+  if (
+    typeof clock !== "number" ||
+    clock < 810 ||
+    clock > 870 ||
+    !Array.isArray(gameState.teams) ||
+    gameState.teams.length !== 2
+  ) {
     return null;
   }
 

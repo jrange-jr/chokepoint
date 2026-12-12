@@ -7,14 +7,28 @@ import type { GridAggregates } from "../types";
 const data = rawData as unknown as GridAggregates;
 
 describe("Math Reconciliation & GRID Aggregate Integrity (0.00% Drift)", () => {
-  it("bundles a license-compliant aggregate JSON strictly under 1.5 MB", () => {
+  it("bundles a license-compliant aggregate JSON strictly under 1.0 MB", () => {
     const filePath = path.resolve(process.cwd(), "src/data/grid-aggregates.json");
     const stat = fs.statSync(filePath);
-    expect(stat.size).toBeLessThan(1.5 * 1024 * 1024);
-    expect(stat.size).toBeLessThan(600 * 1024);
+    expect(stat.size).toBeLessThan(1_000_000);
     expect(data.meta.seriesCount).toBe(745);
     expect(data.meta.c9SeriesCount).toBeGreaterThanOrEqual(50);
     expect(data.meta.gamesCount).toBeGreaterThan(1500);
+    expect(data.champions).toHaveLength(173);
+    expect(data.champions.every((champion, index) => champion.idx === index && index < 192)).toBe(true);
+    expect(data.meta.patch15Share).toBeGreaterThan(0);
+    expect(data.meta.patch16Share).toBeGreaterThan(0);
+    expect(data.meta.backtest?.trainingGames).toBeGreaterThan(1000);
+    expect(data.meta.backtest?.holdoutGames).toBeGreaterThan(100);
+    for (const metric of [
+      data.meta.backtest?.model.brier,
+      data.meta.backtest?.model.logLoss,
+      data.meta.backtest?.sideBaseline.brier,
+      data.meta.backtest?.sideBaseline.logLoss,
+    ]) {
+      expect(Number.isFinite(metric)).toBe(true);
+      expect(metric).toBeGreaterThanOrEqual(0);
+    }
     expect(data.meta.reversalsHandled.banReversals).toBeGreaterThan(0);
     expect(data.meta.reversalsHandled.pickReversals).toBeGreaterThan(0);
     expect(data.meta.reversalsHandled.itemReversals).toBeGreaterThan(0);

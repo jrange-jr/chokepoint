@@ -1,6 +1,6 @@
 # Engineering Guidelines
 
-- Treat `../stl-hackathon-2026-grid-starter/lol/` as read-only source data. Never commit raw GRID `.jsonl.zst` or `.jsonl` files. Compile only strict aggregate JSON files smaller than 1.5 MB into `src/data/`.
+- Treat `../stl-hackathon-2026-grid-starter/lol/` as read-only source data. Never commit raw GRID `.jsonl.zst` or `.jsonl` files. Compile only strict aggregate JSON files smaller than 1.0 MB into `src/data/`.
 - Handle GRID reversal events explicitly: `team-!banned-character`, `team-!picked-character`, and `player-!purchased-item` undo their corresponding prior events; do not treat them as ordinary additions.
 - Never trust empty `players[].roles`. Infer `TOP`, `JGL`, `MID`, `BOT`, and `SUP` deterministically using starting items, pre-5-minute `(x, y)` coordinates, and roster consensus.
 - Enforce Hard Fearless asymmetry: a champion picked in any game is locked for the rest of Games 1–5; bans reset each game and may be reused.
@@ -20,8 +20,8 @@
 
 ## Verified Phase 5 Invariants
 
-- 14:00 team-gold splits use only GRID snapshots at exactly `clock.currentSeconds === 840`; require two complete five-player teams, finite nonnegative `team.money`, and exact reconciliation with the five `players[].money` values. Do not substitute `netWorth` or a nearest-time snapshot.
+- 14:00 team-gold splits use the nearest valid GRID snapshot in the inclusive `810–870s` window; each candidate must have two complete five-player teams, finite nonnegative `team.money`, and exact reconciliation with the five `players[].money` values. Never substitute `netWorth`.
 - Gold-deficit buckets use strict `> 1,500g` thresholds; the finalized team result supplies wins, each split keeps exact `n`, and every rate is null when `n === 0` or reconciles to `wins / n` otherwise.
 - Repeat-pick concentration is descriptive: a repeat means the same team player used that champion in an earlier chronologically ordered GRID game. Report G1–2 and G3–5 pick denominators and repeat counts; never label this causal behavior or use “tilt.”
 - Game `k+1` pool previews burn prior series picks plus both teams’ current picks; current bans reset. Counts cover only up to the 10 most-played champions retained per player; `p1BlindGames > 0` marks historical first-pick use, not a safety guarantee. Label missing player history unknown and show no projection after Game 5.
-- Branch B previews are derived overlays on empty opposing Phase-2 ban slots only. Never write preview targets to saved board state; exit must reveal the latest real board, including edits made while previewing.
+- Branch B previews are derived overlays on the active team's own empty Phase-2 ban slots only. Never write preview targets to the enemy side or saved board state; exit must reveal the latest real board, including edits made while previewing.

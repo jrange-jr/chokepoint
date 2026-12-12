@@ -21,6 +21,36 @@ const JUNGLE_ITEM_RE = /(gustwalker|mosstomper|scorchclaw)/i;
 const ROLES = ["TOP", "JGL", "MID", "BOT", "SUP"];
 const SHOWCASE_IDS = new Set(["3000378", "3000374", "2796222"]);
 const DDRAGON_VERSION = "16.24.1";
+const UNSEEN_CHAMPIONS = [
+  "Akshan", "Bel'Veth", "Briar", "Evelynn", "Fizz", "Heimerdinger", "Illaoi",
+  "Katarina", "Kayle", "Kayn", "Master Yi", "Nunu & Willump", "Rengar",
+  "Samira", "Shaco", "Teemo", "Vel'Koz",
+];
+const DDRAGON_ID_FALLBACKS = {
+  "bel'veth": "Belveth",
+  "master yi": "MasterYi",
+  "nunu & willump": "Nunu",
+  "vel'koz": "Velkoz",
+};
+const AP_CHAMPIONS = new Set([
+  "amumu", "anivia", "annie", "aurelion sol", "aurora", "azir", "brand", "cassiopeia",
+  "diana", "elise", "evelynn", "fiddlesticks", "fizz", "galio", "gragas", "gwen",
+  "heimerdinger", "hwei", "karthus", "kassadin", "katarina", "kennen", "leblanc", "lillia",
+  "lissandra", "lulu", "lux", "mel", "mordekaiser", "morgana", "nami", "neeko", "nidalee",
+  "orianna", "rumble", "ryze", "seraphine", "singed", "soraka", "swain", "sylas", "syndra",
+  "taliyah", "teemo", "veigar", "vel'koz", "vex", "vladimir", "xerath", "yuumi", "zilean",
+  "zoe", "zyra",
+]);
+const MIXED_DAMAGE_CHAMPIONS = new Set([
+  "corki", "ezreal", "jhin", "kai'sa", "kayle", "kog'maw", "miss fortune", "shaco", "varus",
+]);
+const ENCHANTER_CHAMPIONS = new Set([
+  "janna", "karma", "lulu", "milio", "nami", "renata glasc", "seraphine", "soraka", "yuumi",
+]);
+const ENGAGE_SUPPORTS = new Set([
+  "alistar", "blitzcrank", "nautilus", "leona", "rell", "rakan", "thresh",
+]);
+const CURATED_FLEX_EXCLUSIONS = new Map([["anivia", new Set(["TOP"])]]);
 const EXCLUDED_ITEM_NAME_RE =
   /Quest Reward|Ward|Potion|Elixir|Biscuit|Lens|Farsight|Totem|Doran|Cull|Dark Seal|World Atlas|Runic Compass|Bounty of Worlds/i;
 
@@ -81,13 +111,26 @@ async function fetchDDragonChampionProfiles(fallbackProfiles = new Map()) {
       if (!obj?.name) continue;
       const tags = Array.isArray(obj.tags) ? obj.tags : [];
       const attack = Number(obj.info?.attack ?? 5);
+      const defense = Number(obj.info?.defense ?? 5);
       const magic = Number(obj.info?.magic ?? 5);
-      const defense = Number(obj.info?.defense ?? 4);
-      const damageType =
-        magic >= attack + 2 ? "AP" : attack >= magic + 2 ? "AD" : "MIXED";
+      const lowerName = obj.name.toLowerCase();
+      const inferredDamageType = magic >= attack + 2 ? "AP" : attack >= magic + 2 ? "AD" : "MIXED";
+      const damageType = AP_CHAMPIONS.has(lowerName)
+        ? "AP"
+        : MIXED_DAMAGE_CHAMPIONS.has(lowerName)
+          ? "MIXED"
+          : inferredDamageType;
       const isFrontline =
         tags.includes("Tank") || (tags.includes("Fighter") && defense >= 5);
-      map.set(obj.name.toLowerCase(), { damageType, isFrontline });
+      map.set(lowerName, {
+        name: obj.name,
+        ddragonId: obj.id,
+        ddragonKey: String(obj.key),
+        ddragonVersion: DDRAGON_VERSION,
+        title: obj.title,
+        damageType,
+        isFrontline,
+      });
     }
     console.log(`Loaded ${map.size} champion damage/frontline profiles from DDragon ${DDRAGON_VERSION}`);
   } catch (err) {
@@ -141,6 +184,91 @@ function round1(v) {
 
 function round3(v) {
   return Math.round(v * 1000) / 1000;
+}
+
+function computeHoldoutBacktest(games) {
+  const chronological = [...games].sort(
+    (a, b) => a.scheduledStart.localeCompare(b.scheduledStart) || a.seriesId.localeCompare(b.seriesId) || a.seq - b.seq
+  );
+  const training = chronological.filter((game) => game.patch.startsWith("15."));
+  const holdout = chronological.filter((game) => game.patch.startsWith("16."));
+  const championHistory = new Map();
+  let trainBlueWins = 0;
+  let trainGames = 0;
+  const trainingRows = [];
+  const historyRate = (champ) => {
+    const record = championHistory.get(champ);
+    return record ? (record.wins + 8) / (record.games + 16) : 0.5;
+  };
+  const featureFor = (game) => {
+    const blue = game.teams.find((team) => team.side === "B");
+    const red = game.teams.find((team) => team.side === "R");
+    const blueStrength = (blue?.players || []).reduce((sum, player) => sum + historyRate(player.char), 0);
+    const redStrength = (red?.players || []).reduce((sum, player) => sum + historyRate(player.char), 0);
+    return { feature: blueStrength - redStrength, blueWon: Boolean(blue?.won) };
+  };
+  for (const game of training) {
+    const row = featureFor(game);
+    trainingRows.push(row);
+    trainGames += 1;
+    if (row.blueWon) trainBlueWins += 1;
+    for (const team of game.teams) {
+      for (const player of team.players) {
+        if (!player.char) continue;
+        const record = championHistory.get(player.char) || { games: 0, wins: 0 };
+        record.games += 1;
+        if (team.won) record.wins += 1;
+        championHistory.set(player.char, record);
+      }
+    }
+  }
+
+  const sidePrior = (trainBlueWins + 1) / (trainGames + 2);
+  const sideLogit = Math.log(sidePrior / (1 - sidePrior));
+  let championScale = 0;
+  for (let iteration = 0; iteration < 800; iteration += 1) {
+    let gradient = 0;
+    for (const row of trainingRows) {
+      const probability = 1 / (1 + Math.exp(-(sideLogit + championScale * row.feature)));
+      gradient += (probability - Number(row.blueWon)) * row.feature;
+    }
+    championScale -= 0.02 * (gradient / Math.max(1, trainingRows.length) + championScale * 0.02);
+    championScale = Math.max(-2, Math.min(2, championScale));
+  }
+
+  const score = (probabilities, outcomes) => {
+    const count = Math.max(1, outcomes.length);
+    let brier = 0;
+    let logLoss = 0;
+    for (let i = 0; i < outcomes.length; i += 1) {
+      const p = Math.max(1e-7, Math.min(1 - 1e-7, probabilities[i]));
+      const y = Number(outcomes[i]);
+      brier += (p - y) ** 2;
+      logLoss -= y * Math.log(p) + (1 - y) * Math.log(1 - p);
+    }
+    return { brier: round3(brier / count), logLoss: round3(logLoss / count) };
+  };
+  const outcomes = [];
+  const modelProbabilities = [];
+  for (const game of holdout) {
+    const row = featureFor(game);
+    outcomes.push(row.blueWon);
+    modelProbabilities.push(1 / (1 + Math.exp(-(sideLogit + championScale * row.feature))));
+  }
+  const baseline = Array(holdout.length).fill(sidePrior);
+  return {
+    modelName: "15.x chronological champion prior",
+    trainingPatch: "15.x",
+    holdoutPatch: "16.x",
+    trainingGames: training.length,
+    holdoutGames: holdout.length,
+    sideBaselineBlueWinRate: round3(sidePrior),
+    fittedChampionScale: round3(championScale),
+    model: score(modelProbabilities, outcomes),
+    sideBaseline: score(baseline, outcomes),
+    brierImprovement: round3(score(baseline, outcomes).brier - score(modelProbabilities, outcomes).brier),
+    logLossImprovement: round3(score(baseline, outcomes).logLoss - score(modelProbabilities, outcomes).logLoss),
+  };
 }
 
 function isOutsideFountain(pos) {
@@ -250,8 +378,12 @@ async function main() {
       for (const c of prev.champions || []) {
         if (c.name && c.damageType) {
           cachedProfiles.set(c.name.toLowerCase(), {
+            name: c.name,
             damageType: c.damageType,
             isFrontline: Boolean(c.isFrontline),
+            ddragonId: c.ddragonId,
+            ddragonKey: c.ddragonKey,
+            ddragonVersion: c.ddragonVersion,
           });
         }
         for (const it of c.coreItems || []) {
@@ -315,6 +447,7 @@ async function main() {
           snap10: null,
           snap14: null,
           goldAt14: null,
+          goldAt14Clock: null,
           objectives: {
             voidgrubs: [],
             dragons: [],
@@ -539,8 +672,12 @@ async function main() {
             }
           }
         }
-        if (clock === 840 && !g.goldAt14) {
-          g.goldAt14 = getTeamGoldSnapshotAt14(activeG);
+        if (clock >= 810 && clock <= 870 && (!g.goldAt14Clock || Math.abs(clock - 840) < Math.abs(g.goldAt14Clock - 840))) {
+          const snapshot = getTeamGoldSnapshotAt14(activeG);
+          if (snapshot) {
+            g.goldAt14 = snapshot;
+            g.goldAt14Clock = clock;
+          }
         }
       }
     }
@@ -696,6 +833,7 @@ async function main() {
         seq,
         patch,
         duration,
+        firstPickSide: draftActions.find((action) => action.kind === "ban" || action.kind === "pick")?.side === "R" ? "red" : "blue",
         priorBurned: gamePriorBurned,
         draftActions,
         teams: teamsInfo,
@@ -832,6 +970,7 @@ async function main() {
         roleCounts: { TOP: 0, JGL: 0, MID: 0, BOT: 0, SUP: 0 },
         p1BlindGames: 0,
         p1BlindWins: 0,
+        p1BlindByRole: Object.fromEntries(ROLES.map((role) => [role, { games: 0, wins: 0 }])),
         p2CounterGames: 0,
         p2CounterWins: 0,
         openAtPhase2: 0,
@@ -845,6 +984,10 @@ async function main() {
         g12Wins: 0,
         g35Games: 0,
         g35Wins: 0,
+        games15: 0,
+        wins15: 0,
+        games16: 0,
+        wins16: 0,
         earlySectors: { TOP_LANE: 0, TOP_RIVER: 0, MID_LANE: 0, BOT_RIVER: 0, BOT_LANE: 0 },
         cwSectors: { TOP_LANE: 0, TOP_RIVER: 0, MID_LANE: 0, BOT_RIVER: 0, BOT_LANE: 0 },
         coreItemCounts: new Map(), // itemId -> { id, name, count }
@@ -1013,6 +1156,13 @@ async function main() {
 
         const c = ensureChamp(p.char);
         c.games += 1;
+        if (g.patch.startsWith("15.")) {
+          c.games15 += 1;
+          if (t.won) c.wins15 += 1;
+        } else {
+          c.games16 += 1;
+          if (t.won) c.wins16 += 1;
+        }
         if (g.scheduledStart && g.scheduledStart < c.firstSeenDate) {
           c.firstSeenDate = g.scheduledStart;
         }
@@ -1030,6 +1180,8 @@ async function main() {
         if (isP1Blind) {
           c.p1BlindGames += 1;
           if (t.won) c.p1BlindWins += 1;
+          c.p1BlindByRole[p.role].games += 1;
+          if (t.won) c.p1BlindByRole[p.role].wins += 1;
         } else {
           c.p2CounterGames += 1;
           if (t.won) c.p2CounterWins += 1;
@@ -1077,12 +1229,14 @@ async function main() {
           tm.players.set(p.name, {
             name: p.name,
             roleCounts: { TOP: 0, JGL: 0, MID: 0, BOT: 0, SUP: 0 },
+            lastPlayedDate: g.scheduledStart,
             gd14Sum: 0,
             gd14Games: 0,
             pool: new Map(),
           });
         }
         const tp = tm.players.get(p.name);
+        if (g.scheduledStart > tp.lastPlayedDate) tp.lastPlayedDate = g.scheduledStart;
         tp.roleCounts[p.role] += 1;
         if (opp) {
           tp.gd14Sum += p.nw14 - opp.nw14;
@@ -1154,6 +1308,12 @@ async function main() {
   // A champion is `openAtPhase2` in game `g` when game `g` reaches Phase-2 Bans (Bans 4-5),
   // the champion was active in pro play by `g.scheduledStart`, and it was neither Fearless-burned
   // in an earlier game of that series nor banned/picked during Phase 1 (Bans 1-3 & Picks 1-3).
+  for (const profile of ddChampionProfiles.values()) {
+    if (profile.name && !champMap.has(profile.name)) ensureChamp(profile.name);
+  }
+  for (const champName of UNSEEN_CHAMPIONS) {
+    if (!champMap.has(champName)) ensureChamp(champName);
+  }
   const allKnownChamps = [...champMap.values()].filter((c) => c.games >= 1 || c.bans >= 1);
   for (const g of parsedGames) {
     if (!Array.isArray(g.draftActions) || g.draftActions.length < 13) continue;
@@ -1198,22 +1358,39 @@ async function main() {
 
   // Build final sorted Champions array (idx 0..N-1)
   const champions = [...champMap.values()]
-    .filter((c) => c.games >= 1 || c.bans >= 1)
     .sort((a, b) => b.games + b.bans - (a.games + a.bans) || a.name.localeCompare(b.name))
-    .slice(0, 190)
+    .slice(0, 192)
     .map((c, idx) => {
       const g = c.games || 1;
       const sortedRoles = Object.entries(c.roleCounts).sort((a, b) => b[1] - a[1]);
-      const primaryRole = sortedRoles[0][0];
-      const flexRoles = sortedRoles
-        .filter(([, cnt]) => cnt >= Math.max(5, Math.floor(c.games * 0.35)))
-        .map(([r]) => r);
+      const primaryRole = c.games > 0 ? sortedRoles[0][0] : "MID";
+      const flexRoles = c.games > 0
+        ? sortedRoles
+          .filter(([role, count]) =>
+            count >= 4 &&
+            count / c.games >= 0.15 &&
+            !CURATED_FLEX_EXCLUSIONS.get(c.name.toLowerCase())?.has(role)
+          )
+          .map(([role]) => role)
+        : [...ROLES];
       if (!flexRoles.includes(primaryRole)) flexRoles.unshift(primaryRole);
 
+      const fallbackId = DDRAGON_ID_FALLBACKS[c.name.toLowerCase()] || c.name.replace(/[^A-Za-z0-9]/g, "");
       const ddProf = ddChampionProfiles.get(c.name.toLowerCase()) || {
+        name: c.name,
+        ddragonId: fallbackId,
+        ddragonKey: "",
+        ddragonVersion: DDRAGON_VERSION,
+        title: "",
         damageType: primaryRole === "MID" ? "AP" : primaryRole === "BOT" ? "AD" : "MIXED",
         isFrontline: primaryRole === "TOP" || primaryRole === "SUP",
       };
+      const lowerName = c.name.toLowerCase();
+      const damageType = AP_CHAMPIONS.has(lowerName)
+        ? "AP"
+        : MIXED_DAMAGE_CHAMPIONS.has(lowerName)
+          ? "MIXED"
+          : ddProf.damageType;
 
       const avgGD14 = Math.round(c.gd14Sum / g);
       const g12Wr = c.g12Games ? c.g12Wins / c.g12Games : 0.5;
@@ -1223,7 +1400,13 @@ async function main() {
       // Derive 5-axis profile & concise 2-word subtitle from real role + stats
       let baseProfile = ARCHETYPE_PROFILES.Skirmish;
       let subtitle = "Skirmish Flex";
-      if (primaryRole === "SUP") {
+      if (ENCHANTER_CHAMPIONS.has(c.name.toLowerCase())) {
+        baseProfile = ARCHETYPE_PROFILES.Utility;
+        subtitle = "Enchanter / Peel";
+      } else if (ENGAGE_SUPPORTS.has(c.name.toLowerCase())) {
+        baseProfile = ARCHETYPE_PROFILES.Engage;
+        subtitle = "Engage";
+      } else if (primaryRole === "SUP") {
         baseProfile = avgGD14 > 0 ? ARCHETYPE_PROFILES.Engage : ARCHETYPE_PROFILES.Utility;
         subtitle = avgGD14 > 0 ? "Engage Pick" : "Peel Utility";
       } else if (primaryRole === "BOT") {
@@ -1245,12 +1428,17 @@ async function main() {
         name: c.name,
         games: c.games,
         wins: c.wins,
+        games15: c.games15,
+        wins15: c.wins15,
+        games16: c.games16,
+        wins16: c.wins16,
         bans: c.bans,
         roleCounts: c.roleCounts,
         primaryRole,
         flexRoles,
         p1BlindGames: c.p1BlindGames,
         p1BlindWins: c.p1BlindWins,
+        p1BlindByRole: c.p1BlindByRole,
         p2CounterGames: c.p2CounterGames,
         p2CounterWins: c.p2CounterWins,
         openAtPhase2: c.openAtPhase2,
@@ -1265,17 +1453,22 @@ async function main() {
         coreItems: [...c.coreItemCounts.values()]
           .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
           .slice(0, 3),
-        damageType: ddProf.damageType,
+        damageType,
         isFrontline: ddProf.isFrontline,
+        ddragonId: ddProf.ddragonId || fallbackId,
+        ddragonKey: ddProf.ddragonKey || "",
+        ddragonVersion: ddProf.ddragonVersion || DDRAGON_VERSION,
+        title: ddProf.title || "",
         archetype5: baseProfile,
         subtitle,
       };
     });
 
-  const duos = [...duoMap.values()]
+  const allDuoRows = [...duoMap.values()]
     .filter((d) => d.games >= 4)
-    .sort((a, b) => b.games - a.games)
-    .slice(0, 700)
+    .sort((a, b) => b.games - a.games || a.a.localeCompare(b.a) || a.b.localeCompare(b.b));
+  const duos = allDuoRows
+    .slice(0, 1000)
     .map((d) => {
       const totRiv = d.topRiver + d.botRiver || 1;
       return {
@@ -1290,10 +1483,11 @@ async function main() {
       };
     });
 
-  const matchups = [...matchupMap.values()]
-    .filter((m) => m.games >= 2)
-    .sort((a, b) => b.games - a.games)
-    .slice(0, 900)
+  const allMatchupRows = [...matchupMap.values()]
+    .filter((m) => m.games >= 4)
+    .sort((a, b) => b.games - a.games || a.role.localeCompare(b.role) || a.a.localeCompare(b.a) || a.b.localeCompare(b.b));
+  const matchups = allMatchupRows
+    .slice(0, 1800)
     .map((m) => ({
       role: m.role,
       a: m.a,
@@ -1321,6 +1515,15 @@ async function main() {
     "Team Liquid Alienware",
     "FlyQuest",
   ]);
+  const latestTeamForPlayer = new Map();
+  for (const team of teamMap.values()) {
+    for (const player of team.players.values()) {
+      const current = latestTeamForPlayer.get(player.name);
+      if (!current || player.lastPlayedDate > current.date) {
+        latestTeamForPlayer.set(player.name, { teamName: team.name, date: player.lastPlayedDate });
+      }
+    }
+  }
   const teams = [...teamMap.values()]
     .filter((t) => priorityTeams.has(t.name) || t.games >= 12)
     .sort((a, b) => (priorityTeams.has(b.name) ? 1 : 0) - (priorityTeams.has(a.name) ? 1 : 0) || b.games - a.games)
@@ -1333,6 +1536,8 @@ async function main() {
           name: p.name,
           role: primaryRole,
           games: totalG,
+          lastPlayedDate: p.lastPlayedDate,
+          isStarter: latestTeamForPlayer.get(p.name)?.teamName === t.name,
           avgGD14: Math.round(p.gd14Sum / Math.max(1, p.gd14Games)),
           pool: [...p.pool.values()]
             .sort((a, b) => b.games - a.games)
@@ -1344,7 +1549,7 @@ async function main() {
       for (const r of ROLES) {
         const rolePlayers = mappedPlayers
           .filter((p) => p.role === r)
-          .sort((a, b) => b.games - a.games);
+          .sort((a, b) => Number(b.isStarter) - Number(a.isStarter) || b.lastPlayedDate.localeCompare(a.lastPlayedDate) || b.games - a.games);
         if (rolePlayers.length > 0) {
           selectedPlayers.push(rolePlayers[0]);
           const second = rolePlayers[1];
@@ -1419,6 +1624,7 @@ async function main() {
             seq: g.seq,
             patch: g.patch,
             duration: g.duration,
+            firstPickSide: g.firstPickSide,
             priorBurned,
             draftActions: g.draftActions,
             teams: g.teams.map((t) => ({
@@ -1437,13 +1643,31 @@ async function main() {
       };
     });
 
+  const patchLabels = [...new Set(parsedGames.map((game) => game.patch).filter(Boolean))]
+    .sort((a, b) => Number(a.split(".")[0]) - Number(b.split(".")[0]) || Number(a.split(".")[1]) - Number(b.split(".")[1]));
+  const games15Count = parsedGames.filter((game) => game.patch.startsWith("15.")).length;
+  const games16Count = parsedGames.filter((game) => game.patch.startsWith("16.")).length;
+  const holdoutBacktest = computeHoldoutBacktest(parsedGames);
+
   const payload = {
     meta: {
       seriesCount: seriesRows.length,
       gamesCount: parsedGames.length,
       c9SeriesCount,
-      patchRange: "15.1–16.17",
+      patchRange: `${patchLabels[0] || "unknown"}–${patchLabels.at(-1) || "unknown"}`,
+      latestPatch: patchLabels.at(-1) || "unknown",
+      patchGames: { "15.x": games15Count, "16.x": games16Count },
+      patch15Share: round3(games15Count / Math.max(1, parsedGames.length)),
+      patch16Share: round3(games16Count / Math.max(1, parsedGames.length)),
+      patchRecencyWeights: { "15.x": 0.5, "16.x": 1 },
       dateRange: `${minDate}..${maxDate}`,
+      goldAt14SnapshotGames: parsedGames.filter((game) => game.goldAt14).length,
+      goldAt14SnapshotWindowSec: [810, 870],
+      duoRowsAvailable: allDuoRows.length,
+      duoRowsTruncated: Math.max(0, allDuoRows.length - duos.length),
+      matchupRowsAvailable: allMatchupRows.length,
+      matchupRowsTruncated: Math.max(0, allMatchupRows.length - matchups.length),
+      backtest: holdoutBacktest,
       compiledAt: new Date().toISOString(),
       roleInference: {
         totalPlayerGames,

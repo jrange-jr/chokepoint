@@ -28,12 +28,17 @@ export interface ChampionAggregate {
   name: string;
   games: number;
   wins: number;
+  games15?: number;
+  wins15?: number;
+  games16?: number;
+  wins16?: number;
   bans: number;
   roleCounts: Record<TeamRole, number>;
   primaryRole: TeamRole;
   flexRoles: TeamRole[];
   p1BlindGames: number;
   p1BlindWins: number;
+  p1BlindByRole?: Partial<Record<TeamRole, { games: number; wins: number }>>;
   p2CounterGames: number;
   p2CounterWins: number;
   openAtPhase2: number;
@@ -48,6 +53,10 @@ export interface ChampionAggregate {
   coreItems?: CoreItemStat[];
   damageType?: "AD" | "AP" | "MIXED";
   isFrontline?: boolean;
+  ddragonId?: string;
+  ddragonKey?: string;
+  ddragonVersion?: string;
+  title?: string;
   archetype5: [number, number, number, number, number];
   subtitle: string;
 }
@@ -84,6 +93,8 @@ export interface TeamPlayerProfile {
   name: string;
   role: TeamRole;
   games: number;
+  isStarter?: boolean;
+  lastPlayedDate?: string;
   avgGD14?: number;
   pool: TeamPlayerPoolItem[];
 }
@@ -145,6 +156,7 @@ export interface ShowcaseGame {
   seq: number;
   patch: string;
   duration: number;
+  firstPickSide?: "blue" | "red";
   priorBurned: string[];
   draftActions: ShowcaseDraftAction[];
   teams: ShowcaseTeam[];
@@ -166,6 +178,30 @@ export interface GridAggregates {
     c9SeriesCount: number;
     patchRange: string;
     dateRange: string;
+    latestPatch?: string;
+    patchGames?: Record<string, number>;
+    patch15Share?: number;
+    patch16Share?: number;
+    patchRecencyWeights?: Record<string, number>;
+    goldAt14SnapshotGames?: number;
+    goldAt14SnapshotWindowSec?: [number, number];
+    duoRowsAvailable?: number;
+    duoRowsTruncated?: number;
+    matchupRowsAvailable?: number;
+    matchupRowsTruncated?: number;
+    backtest?: {
+      modelName: string;
+      trainingPatch: string;
+      holdoutPatch: string;
+      trainingGames: number;
+      holdoutGames: number;
+      sideBaselineBlueWinRate: number;
+      fittedChampionScale: number;
+      model: { brier: number; logLoss: number };
+      sideBaseline: { brier: number; logLoss: number };
+      brierImprovement: number;
+      logLossImprovement: number;
+    };
     compiledAt: string;
     roleInference: {
       totalPlayerGames: number;
@@ -227,6 +263,7 @@ export interface DraftBoardState {
   gameNumber: number;
   patch: string;
   c9Side: TeamSide;
+  firstPickSide?: "blue" | "red";
   blueTeamName: string;
   redTeamName: string;
   burnedChamps: string[];

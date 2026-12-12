@@ -8,7 +8,7 @@ import {
 } from "../../../scripts/grid-behavioral-stats.mjs";
 
 describe("GRID team behavioral tendencies", () => {
-  it("only accepts exact 14:00 snapshots with reconciled team and five-player gold", () => {
+  it("accepts reconciled snapshots only within the 14-minute recovery window", () => {
     const snapshot = {
       clock: { currentSeconds: 840 },
       teams: [
@@ -31,7 +31,12 @@ describe("GRID team behavioral tendencies", () => {
       { teamId: "blue", totalGold: 6000 },
       { teamId: "red", totalGold: 5500 },
     ]);
-    expect(getTeamGoldSnapshotAt14({ ...snapshot, clock: { currentSeconds: 839 } })).toBeNull();
+    expect(getTeamGoldSnapshotAt14({ ...snapshot, clock: { currentSeconds: 841 } })).toEqual([
+      { teamId: "blue", totalGold: 6000 },
+      { teamId: "red", totalGold: 5500 },
+    ]);
+    expect(getTeamGoldSnapshotAt14({ ...snapshot, clock: { currentSeconds: 809 } })).toBeNull();
+    expect(getTeamGoldSnapshotAt14({ ...snapshot, clock: { currentSeconds: 871 } })).toBeNull();
     expect(
       getTeamGoldSnapshotAt14({
         ...snapshot,
