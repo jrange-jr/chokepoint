@@ -33,7 +33,7 @@ const DDRAGON_ID_FALLBACKS = {
   "vel'koz": "Velkoz",
 };
 const AP_CHAMPIONS = new Set([
-  "amumu", "anivia", "annie", "aurelion sol", "aurora", "azir", "brand", "cassiopeia",
+  "akali", "amumu", "anivia", "annie", "aurelion sol", "aurora", "azir", "brand", "cassiopeia",
   "diana", "elise", "evelynn", "fiddlesticks", "fizz", "galio", "gragas", "gwen",
   "heimerdinger", "hwei", "karthus", "kassadin", "katarina", "kennen", "leblanc", "lillia",
   "lissandra", "lulu", "lux", "mel", "mordekaiser", "morgana", "nami", "neeko", "nidalee",
@@ -367,6 +367,58 @@ function assignTeamRoles(playerList, playerConsensus) {
 }
 
 async function main() {
+  if (process.argv.includes("--relabel")) {
+    const aggregate = JSON.parse(fs.readFileSync(OUT_PATH, "utf8"));
+    for (const champion of aggregate.champions) {
+      const lowerName = champion.name.toLowerCase();
+      const roleEntries = Object.entries(champion.roleCounts || {});
+      const roleCount = champion.games || 0;
+      const secondaryRoles = roleCount === 0
+        ? [...ROLES]
+        : roleEntries
+          .filter(([role, count]) =>
+            count >= 4 &&
+            (count / roleCount >= 0.15 || count >= 10) &&
+            !CURATED_FLEX_EXCLUSIONS.get(lowerName)?.has(role)
+          )
+          .map(([role]) => role);
+      champion.flexRoles = [...new Set([champion.primaryRole || "MID", ...secondaryRoles])];
+    }
+    const latestTeamForPlayer = new Map();
+    for (const team of aggregate.teams) {
+      for (const player of team.players) {
+        const current = latestTeamForPlayer.get(player.name);
+        if (!current || (player.lastPlayedDate || "") > current.date) {
+          latestTeamForPlayer.set(player.name, { teamName: team.name, date: player.lastPlayedDate || "" });
+        }
+      }
+    }
+    for (const team of aggregate.teams) {
+      for (const player of team.players) {
+        player.latestTeamName = latestTeamForPlayer.get(player.name)?.teamName;
+        player.isStarter = false;
+      }
+      const starterByRole = new Map();
+      for (const role of ROLES) {
+        const candidates = team.players.filter(
+          (player) => player.role === role && player.latestTeamName === team.name
+        );
+        const selected = [...candidates].sort((a, b) =>
+          (b.lastPlayedDate || "").localeCompare(a.lastPlayedDate || "") ||
+          b.games - a.games ||
+          a.name.localeCompare(b.name)
+        )[0];
+        if (selected) starterByRole.set(role, selected.name);
+      }
+      for (const player of team.players) {
+        player.isStarter = starterByRole.get(player.role) === player.name;
+      }
+    }
+    fs.writeFileSync(OUT_PATH, `${JSON.stringify(aggregate)}\n`);
+    console.log(`Relabeled ${aggregate.champions.length} champions and active team starters in the existing aggregate; raw GRID files were not read.`);
+    return;
+  }
+
   if (!fs.existsSync(CSV_PATH)) {
     throw new Error(`GRID CSV not found at ${CSV_PATH}`);
   }
@@ -1368,7 +1420,7 @@ async function main() {
         ? sortedRoles
           .filter(([role, count]) =>
             count >= 4 &&
-            count / c.games >= 0.15 &&
+            (count / c.games >= 0.15 || count >= 10) &&
             !CURATED_FLEX_EXCLUSIONS.get(c.name.toLowerCase())?.has(role)
           )
           .map(([role]) => role)
@@ -1537,7 +1589,8 @@ async function main() {
           role: primaryRole,
           games: totalG,
           lastPlayedDate: p.lastPlayedDate,
-          isStarter: latestTeamForPlayer.get(p.name)?.teamName === t.name,
+          latestTeamName: latestTeamForPlayer.get(p.name)?.teamName,
+          isStarter: false,
           avgGD14: Math.round(p.gd14Sum / Math.max(1, p.gd14Games)),
           pool: [...p.pool.values()]
             .sort((a, b) => b.games - a.games)
@@ -1549,8 +1602,13 @@ async function main() {
       for (const r of ROLES) {
         const rolePlayers = mappedPlayers
           .filter((p) => p.role === r)
-          .sort((a, b) => Number(b.isStarter) - Number(a.isStarter) || b.lastPlayedDate.localeCompare(a.lastPlayedDate) || b.games - a.games);
+          .sort((a, b) =>
+            Number(b.latestTeamName === t.name) - Number(a.latestTeamName === t.name) ||
+            b.lastPlayedDate.localeCompare(a.lastPlayedDate) ||
+            b.games - a.games
+          );
         if (rolePlayers.length > 0) {
+          if (rolePlayers[0].latestTeamName === t.name) rolePlayers[0].isStarter = true;
           selectedPlayers.push(rolePlayers[0]);
           const second = rolePlayers[1];
           if (
