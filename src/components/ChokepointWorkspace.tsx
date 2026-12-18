@@ -9,10 +9,23 @@ import {
   type BridgeInGameState,
 } from "@/engine/live-bridge";
 import {
-  advanceLiveMatchToNextGame,
+  advanceLiveBo5Game,
+  clearDraftBoardSlot,
+  createLiveBo5Session,
+  flipLiveBo5Side,
+  loadLiveBo5Session,
+  popUndoSnapshot,
+  pushUndoSnapshot,
+  saveLiveBo5Session,
+  selectLiveBo5Game,
+  shouldIgnoreUndoShortcut,
+  updateLiveBo5GameBoard,
+  type DraftUndoSnapshot,
+  type LiveBo5Session,
+} from "@/engine/live-session";
+import {
   buildBoardAtDraftStep,
   buildBoardFromSeries,
-  createLiveMatchSeries,
   CUSTOM_SCRIM_OPPONENT,
   LIVE_MATCH_SERIES_ID,
 } from "@/engine/presets";
@@ -45,7 +58,10 @@ const data = rawData as unknown as GridAggregates;
 
 export function ChokepointWorkspace() {
   const [customSeries, setCustomSeries] = useState<ShowcaseSeries | null>(null);
-  const [liveSeries, setLiveSeries] = useState<ShowcaseSeries | null>(null);
+  const [liveSession, setLiveSession] = useState<LiveBo5Session | null>(null);
+  const [undoStack, setUndoStack] = useState<DraftUndoSnapshot[]>([]);
+  const hydratedRef = useRef(false);
+  const liveSeries = liveSession?.series ?? null;
 
   const seriesList = useMemo(() => {
     const extras: ShowcaseSeries[] = [];
@@ -100,6 +116,17 @@ export function ChokepointWorkspace() {
   useEffect(() => {
     setMounted(true);
     setScrimOverrides(loadScrimOverrides(data.champions));
+    const savedLive = loadLiveBo5Session(data);
+    if (savedLive) {
+      setLiveSession(savedLive);
+      if (savedLive.activeSeriesSelected) {
+        setSelectedSeriesId(LIVE_MATCH_SERIES_ID);
+        setBoard(
+          savedLive.boardsByGame[savedLive.viewingGameNumber] ?? savedLive.boardsByGame[1]
+        );
+      }
+    }
+    hydratedRef.current = true;
     return () => {
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
@@ -107,6 +134,11 @@ export function ChokepointWorkspace() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    saveLiveBo5Session(liveSession, data);
+  }, [liveSession]);
 
   const champMap = useMemo(() => {
     const m = new Map<string, ChampionAggregate>();
@@ -125,6 +157,9 @@ export function ChokepointWorkspace() {
   );
 
   const isLiveMatch = selectedSeriesId === LIVE_MATCH_SERIES_ID;
+  const sideToggleLocked =
+    !isLiveMatch &&
+    (board.blueTeamName.includes("Cloud9") || board.redTeamName.includes("Cloud9"));
   const activeGame = activeSeries.games[board.gameNumber - 1];
   const totalStreamSteps = activeGame?.draftActions.length ?? 0;
   const latestGridPatch = data.meta.latestPatch ?? board.patch;
@@ -147,6 +182,61 @@ export function ChokepointWorkspace() {
 
   const isBlankOpeningBoard = currentGamePickCount === 0 && currentGameBanCount === 0;
 
+  const resetCandidateSelection = () => {
+    setSelectedRank(1);
+    setHoveredRank(null);
+  };
+
+  const commitDraftEdit = (nextBoard: DraftBoardState) => {
+    setUndoStack((prev) => pushUndoSnapshot(prev, { board, liveSession }));
+    setBoard(nextBoard);
+    if (nextBoard.seriesId === LIVE_MATCH_SERIES_ID && liveSession) {
+      setLiveSession(updateLiveBo5GameBoard(liveSession, nextBoard, data));
+    }
+    resetCandidateSelection();
+  };
+
+  const handleUndo = () => {
+    const { snapshot, nextStack } = popUndoSnapshot(undoStack);
+    if (!snapshot) return;
+    setUndoStack(nextStack);
+    setStreamPlaying(false);
+    setStreamStep(null);
+    setBranchBPreview(null);
+    setShowPicker(false);
+    setBoard(snapshot.board);
+    setLiveSession(snapshot.liveSession);
+    setSelectedSeriesId(snapshot.board.seriesId);
+    resetCandidateSelection();
+  };
+
+  const handleUndoRef = useRef(handleUndo);
+  handleUndoRef.current = handleUndo;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        shouldIgnoreUndoShortcut({
+          key: e.key,
+          metaKey: e.metaKey,
+          ctrlKey: e.ctrlKey,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+          defaultPrevented: e.defaultPrevented,
+          targetTagName: target?.tagName ?? null,
+          targetIsContentEditable: Boolean(target?.isContentEditable),
+        })
+      ) {
+        return;
+      }
+      e.preventDefault();
+      handleUndoRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   useEffect(() => {
     if (!streamPlaying || totalStreamSteps <= 0) return undefined;
     const timer = window.setInterval(() => {
@@ -155,9 +245,11 @@ export function ChokepointWorkspace() {
         if (next >= totalStreamSteps) {
           setStreamPlaying(false);
           setBoard(buildBoardAtDraftStep(activeSeries, board.gameNumber, totalStreamSteps, data, board.c9Side));
+          resetCandidateSelection();
           return totalStreamSteps;
         }
         setBoard(buildBoardAtDraftStep(activeSeries, board.gameNumber, next, data, board.c9Side));
+        resetCandidateSelection();
         return next;
       });
     }, 750);
@@ -173,6 +265,7 @@ export function ChokepointWorkspace() {
     if (streamStep === null || streamStep >= totalStreamSteps) {
       setStreamStep(0);
       setBoard(buildBoardAtDraftStep(activeSeries, board.gameNumber, 0, data, board.c9Side));
+      resetCandidateSelection();
     }
     setStreamPlaying(true);
   };
@@ -183,12 +276,14 @@ export function ChokepointWorkspace() {
     const next = streamStep === null ? 1 : Math.min(totalStreamSteps, streamStep + 1);
     setStreamStep(next);
     setBoard(buildBoardAtDraftStep(activeSeries, board.gameNumber, next, data, board.c9Side));
+    resetCandidateSelection();
   };
 
   const handleStreamReset = () => {
     setStreamPlaying(false);
     setStreamStep(null);
     setBoard(buildBoardFromSeries(activeSeries, board.gameNumber, data));
+    resetCandidateSelection();
   };
 
   const handleToggleBridge = () => {
@@ -220,6 +315,7 @@ export function ChokepointWorkspace() {
           setStreamStep(null);
           setBranchBPreview(null);
           setBoard((prev) => applyBridgeDraftToBoard(prev, payload.draft!, data));
+          resetCandidateSelection();
         }
         setBridgeInGame(payload.inGame ?? null);
       } catch {
@@ -246,9 +342,12 @@ export function ChokepointWorkspace() {
     () => applyBranchBBanPreview(board, previewTargets),
     [board, previewTargets]
   );
+  const c9TeamName = board.c9Side === "B" ? board.blueTeamName : board.redTeamName;
+  const oppTeamName = board.c9Side === "B" ? board.redTeamName : board.blueTeamName;
+  const isCoachingCloud9 = c9TeamName.includes("Cloud9");
   const solver = useMemo(
-    () => runChokepointSolver(boardForSolver, data, scrimOverrides),
-    [boardForSolver, scrimOverrides]
+    () => runChokepointSolver(boardForSolver, data, isCoachingCloud9 ? scrimOverrides : []),
+    [boardForSolver, isCoachingCloud9, scrimOverrides]
   );
 
   const activeRank = hoveredRank ?? selectedRank;
@@ -276,15 +375,23 @@ export function ChokepointWorkspace() {
     const target = seriesList.find((s) => s.seriesId === id) ?? seriesList[0];
     setStreamPlaying(false);
     setStreamStep(null);
-    setSelectedSeriesId(target.seriesId);
     setBranchBPreview(null);
-    const defaultG =
-      target.seriesId === LIVE_MATCH_SERIES_ID
-        ? target.games.length
-        : Math.min(4, target.games.length);
-    setBoard(buildBoardFromSeries(target, defaultG, data));
-    setSelectedRank(1);
-    setHoveredRank(null);
+    if (target.seriesId === LIVE_MATCH_SERIES_ID && liveSession) {
+      const nextSession: LiveBo5Session = { ...liveSession, activeSeriesSelected: true };
+      setLiveSession(nextSession);
+      setSelectedSeriesId(LIVE_MATCH_SERIES_ID);
+      setBoard(
+        nextSession.boardsByGame[nextSession.viewingGameNumber] ?? nextSession.boardsByGame[1]
+      );
+    } else {
+      if (liveSession?.activeSeriesSelected) {
+        setLiveSession({ ...liveSession, activeSeriesSelected: false });
+      }
+      setSelectedSeriesId(target.seriesId);
+      const defaultG = Math.min(4, target.games.length);
+      setBoard(buildBoardFromSeries(target, defaultG, data));
+    }
+    resetCandidateSelection();
   };
 
   const handleStartNewLiveMatch = () => {
@@ -292,7 +399,7 @@ export function ChokepointWorkspace() {
       newMatchOpponentSelect === CUSTOM_SCRIM_OPPONENT
         ? newMatchCustomName.trim() || CUSTOM_SCRIM_OPPONENT
         : newMatchOpponentSelect;
-    const created = createLiveMatchSeries(
+    const nextSession = createLiveBo5Session(
       {
         opponentName: resolvedOpponent,
         c9Side: newMatchSide,
@@ -302,70 +409,74 @@ export function ChokepointWorkspace() {
     );
     setStreamPlaying(false);
     setStreamStep(null);
-    setLiveSeries(created.series);
+    setLiveSession(nextSession);
+    setUndoStack([]);
     setBranchBPreview(null);
     setSelectedSeriesId(LIVE_MATCH_SERIES_ID);
-    setBoard(created.board);
-    setSelectedRank(1);
-    setHoveredRank(null);
+    setBoard(nextSession.boardsByGame[1]);
+    resetCandidateSelection();
     setNewMatchModalOpen(false);
   };
 
   const handleAdvanceLiveGame = () => {
-    if (!isLiveMatch || board.gameNumber >= 5) return;
-    const next = advanceLiveMatchToNextGame(activeSeries, board, data);
+    if (!isLiveMatch || !liveSession) return;
+    const next = advanceLiveBo5Game(liveSession, board, data);
     setStreamPlaying(false);
     setStreamStep(null);
-    setLiveSeries(next.series);
+    setLiveSession(next.session);
     setBranchBPreview(null);
     setBoard(next.board);
-    setSelectedRank(1);
-    setHoveredRank(null);
+    resetCandidateSelection();
   };
 
   const handleReopenPhase2 = () => {
     setStreamPlaying(false);
     setStreamStep(null);
-    setBoard((prev) => ({
-      ...prev,
-      bluePicks: prev.bluePicks.map((s, i) => (i >= 3 ? { ...s, champ: null } : s)),
-      redPicks: prev.redPicks.map((s, i) => (i >= 3 ? { ...s, champ: null } : s)),
-      activeTarget: { side: prev.c9Side, kind: "pick", slotIndex: 3 },
-    }));
-    setSelectedRank(1);
-    setHoveredRank(null);
+    const nextBoard: DraftBoardState = {
+      ...board,
+      bluePicks: board.bluePicks.map((s, i) => (i >= 3 ? { ...s, champ: null } : s)),
+      redPicks: board.redPicks.map((s, i) => (i >= 3 ? { ...s, champ: null } : s)),
+      activeTarget: { side: board.c9Side, kind: "pick", slotIndex: 3 },
+    };
+    commitDraftEdit(nextBoard);
   };
 
   const handleSelectGame = (g: number) => {
     setStreamPlaying(false);
     setStreamStep(null);
-    setBoard(buildBoardFromSeries(activeSeries, g, data));
     setBranchBPreview(null);
-    setSelectedRank(1);
-    setHoveredRank(null);
+    if (isLiveMatch && liveSession) {
+      const synced = updateLiveBo5GameBoard(liveSession, board, data);
+      const selected = selectLiveBo5Game(synced, g, data);
+      setLiveSession(selected.session);
+      setBoard(selected.board);
+    } else {
+      setBoard(buildBoardFromSeries(activeSeries, g, data));
+    }
+    resetCandidateSelection();
   };
 
   const handleToggleC9Side = (side: TeamSide) => {
+    if (board.c9Side === side) return;
     setBranchBPreview(null);
-    setBoard((prev) => {
-      if (prev.seriesId === LIVE_MATCH_SERIES_ID && prev.c9Side !== side) {
-        return {
-          ...prev,
-          c9Side: side,
-          blueTeamName: prev.redTeamName,
-          redTeamName: prev.blueTeamName,
-          bluePicks: prev.redPicks,
-          redPicks: prev.bluePicks,
-          blueBans: prev.redBans,
-          redBans: prev.blueBans,
-          activeTarget: { side, kind: "pick", slotIndex: prev.activeTarget.slotIndex },
-        };
-      }
-      return {
-        ...prev,
-        c9Side: side,
-        activeTarget: { side, kind: "pick", slotIndex: prev.activeTarget.slotIndex },
-      };
+    if (isLiveMatch && liveSession) {
+      setUndoStack((prev) => pushUndoSnapshot(prev, { board, liveSession }));
+      const flipped = flipLiveBo5Side(liveSession, board, side, data);
+      setLiveSession(flipped.session);
+      setBoard(flipped.board);
+      resetCandidateSelection();
+      return;
+    }
+    if (sideToggleLocked) {
+      return;
+    }
+    commitDraftEdit({
+      ...board,
+      c9Side: side,
+      activeTarget: {
+        ...board.activeTarget,
+        side,
+      },
     });
   };
 
@@ -384,45 +495,33 @@ export function ChokepointWorkspace() {
   };
 
   const handleClearSlot = (side: TeamSide, kind: "pick" | "ban", slotIndex: number) => {
-    setBoard((prev) => {
-      if (kind === "ban") {
-        const nextBans = [...(side === "B" ? prev.blueBans : prev.redBans)];
-        nextBans[slotIndex] = null;
-        return side === "B"
-          ? { ...prev, blueBans: nextBans }
-          : { ...prev, redBans: nextBans };
-      }
-      const nextPicks = [...(side === "B" ? prev.bluePicks : prev.redPicks)];
-      nextPicks[slotIndex] = { ...nextPicks[slotIndex], champ: null };
-      return side === "B"
-        ? { ...prev, bluePicks: nextPicks, activeTarget: { side, kind, slotIndex } }
-        : { ...prev, redPicks: nextPicks, activeTarget: { side, kind, slotIndex } };
-    });
+    const nextBoard = clearDraftBoardSlot(board, side, kind, slotIndex);
+    commitDraftEdit(nextBoard);
   };
 
   const handleMoveOffRole = (side: TeamSide, fromSlotIndex: number) => {
-    setBoard((prev) => {
-      const list = side === "B" ? prev.bluePicks : prev.redPicks;
-      const champName = list[fromSlotIndex]?.champ;
-      if (!champName) return prev;
-      const champInfo = champMap.get(champName);
-      const nextList = moveOffRolePickToPrimary(list, fromSlotIndex, champInfo);
-      return side === "B"
-        ? { ...prev, bluePicks: nextList, activeTarget: { side, kind: "pick", slotIndex: fromSlotIndex } }
-        : { ...prev, redPicks: nextList, activeTarget: { side, kind: "pick", slotIndex: fromSlotIndex } };
-    });
+    const list = side === "B" ? board.bluePicks : board.redPicks;
+    const champName = list[fromSlotIndex]?.champ;
+    if (!champName) return;
+    const champInfo = champMap.get(champName);
+    const nextList = moveOffRolePickToPrimary(list, fromSlotIndex, champInfo);
+    const nextBoard: DraftBoardState =
+      side === "B"
+        ? { ...board, bluePicks: nextList, activeTarget: { side, kind: "pick", slotIndex: fromSlotIndex } }
+        : { ...board, redPicks: nextList, activeTarget: { side, kind: "pick", slotIndex: fromSlotIndex } };
+    commitDraftEdit(nextBoard);
   };
 
   const assignChampionToTarget = (champName: string, roleOverride?: TeamRole) => {
     const cInfo = champMap.get(champName);
-    setBoard((prev) => {
-      const { side, kind, slotIndex } = prev.activeTarget;
-      if (kind === "ban") {
-        const nextBans = [...(side === "B" ? prev.blueBans : prev.redBans)];
-        nextBans[slotIndex] = champName;
-        return side === "B" ? { ...prev, blueBans: nextBans } : { ...prev, redBans: nextBans };
-      }
-      const list = [...(side === "B" ? prev.bluePicks : prev.redPicks)];
+    const { side, kind, slotIndex } = board.activeTarget;
+    let nextBoard: DraftBoardState;
+    if (kind === "ban") {
+      const nextBans = [...(side === "B" ? board.blueBans : board.redBans)];
+      nextBans[slotIndex] = champName;
+      nextBoard = side === "B" ? { ...board, blueBans: nextBans } : { ...board, redBans: nextBans };
+    } else {
+      const list = [...(side === "B" ? board.bluePicks : board.redPicks)];
       const existingRole = list[slotIndex]?.role;
       const role = roleOverride ?? existingRole ?? cInfo?.primaryRole ?? "MID";
       list[slotIndex] = {
@@ -432,8 +531,8 @@ export function ChokepointWorkspace() {
         flex: (cInfo?.flexRoles.length ?? 0) > 1,
       };
       const nextOpen = list.findIndex((s) => !s.champ);
-      return {
-        ...prev,
+      nextBoard = {
+        ...board,
         ...(side === "B" ? { bluePicks: list } : { redPicks: list }),
         activeTarget: {
           side,
@@ -441,45 +540,43 @@ export function ChokepointWorkspace() {
           slotIndex: nextOpen >= 0 ? nextOpen : slotIndex,
         },
       };
-    });
+    }
+    commitDraftEdit(nextBoard);
     setShowPicker(false);
     setPickerSearch("");
   };
 
   const handleLockCandidate = (cand: SolverCandidate) => {
-    setBoard((prev) => {
-      const side = prev.c9Side;
-      const list = [...(side === "B" ? prev.bluePicks : prev.redPicks)];
-      const roleSlot = list.findIndex((s) => !s.champ && s.role === cand.role);
-      const slotIdx =
-        roleSlot >= 0
-          ? roleSlot
-          : prev.activeTarget.side === side &&
-            prev.activeTarget.kind === "pick" &&
-            !list[prev.activeTarget.slotIndex]?.champ
-          ? prev.activeTarget.slotIndex
-          : list.findIndex((s) => !s.champ);
-      if (slotIdx < 0) return prev;
-      const cInfo = champMap.get(cand.champ);
-      list[slotIdx] = {
-        ...list[slotIdx],
-        champ: cand.champ,
-        role: cand.role,
-        flex: (cInfo?.flexRoles.length ?? 0) > 1,
-      };
-      const nextOpen = list.findIndex((s) => !s.champ);
-      return {
-        ...prev,
-        ...(side === "B" ? { bluePicks: list } : { redPicks: list }),
-        activeTarget: {
-          side,
-          kind: "pick",
-          slotIndex: nextOpen >= 0 ? nextOpen : slotIdx,
-        },
-      };
-    });
-    setSelectedRank(1);
-    setHoveredRank(null);
+    const side = board.c9Side;
+    const list = [...(side === "B" ? board.bluePicks : board.redPicks)];
+    const roleSlot = list.findIndex((s) => !s.champ && s.role === cand.role);
+    const slotIdx =
+      roleSlot >= 0
+        ? roleSlot
+        : board.activeTarget.side === side &&
+          board.activeTarget.kind === "pick" &&
+          !list[board.activeTarget.slotIndex]?.champ
+        ? board.activeTarget.slotIndex
+        : list.findIndex((s) => !s.champ);
+    if (slotIdx < 0) return;
+    const cInfo = champMap.get(cand.champ);
+    list[slotIdx] = {
+      ...list[slotIdx],
+      champ: cand.champ,
+      role: cand.role,
+      flex: (cInfo?.flexRoles.length ?? 0) > 1,
+    };
+    const nextOpen = list.findIndex((s) => !s.champ);
+    const nextBoard: DraftBoardState = {
+      ...board,
+      ...(side === "B" ? { bluePicks: list } : { redPicks: list }),
+      activeTarget: {
+        side,
+        kind: "pick",
+        slotIndex: nextOpen >= 0 ? nextOpen : slotIdx,
+      },
+    };
+    commitDraftEdit(nextBoard);
   };
 
   const handleOverridesChange = (next: ScrimOverride[]) => {
@@ -496,17 +593,24 @@ export function ChokepointWorkspace() {
       teamsLabel: label,
       games,
     };
+    if (liveSession?.activeSeriesSelected) {
+      setLiveSession({ ...liveSession, activeSeriesSelected: false });
+    }
     setCustomSeries(imported);
     setSelectedSeriesId("local-import");
     setBranchBPreview(null);
     setBoard(buildBoardFromSeries(imported, games.length, data));
+    resetCandidateSelection();
   };
 
   const handleResetSafePreset = () => {
     setCustomSeries(null);
+    setLiveSession(null);
+    setUndoStack([]);
     setSelectedSeriesId(initialSeries.seriesId);
     setBranchBPreview(null);
     setBoard(buildBoardFromSeries(initialSeries, Math.min(4, initialSeries.games.length), data));
+    resetCandidateSelection();
   };
 
   const blueWinPct = useMemo(() => {
@@ -564,10 +668,12 @@ export function ChokepointWorkspace() {
     return list;
   }, [allOpenChamps, pickerRoleFilter, pickerSearch]);
 
-  const c9TeamName = board.c9Side === "B" ? board.blueTeamName : board.redTeamName;
-  const oppTeamName = board.c9Side === "B" ? board.redTeamName : board.blueTeamName;
   const c9TeamProfile = data.teams.find((t) => t.name === c9TeamName);
   const oppTeamProfile = data.teams.find((t) => t.name === oppTeamName);
+  const activeTargetChamp =
+    board.activeTarget.kind === "ban"
+      ? (board.activeTarget.side === "B" ? board.blueBans : board.redBans)[board.activeTarget.slotIndex]
+      : (board.activeTarget.side === "B" ? board.bluePicks : board.redPicks)[board.activeTarget.slotIndex]?.champ ?? null;
 
   return (
     <div className="min-h-screen bg-[#0F1217] text-[#ECEFF4] flex flex-col print:min-h-0 print:block print:bg-white print:text-black">
@@ -578,13 +684,17 @@ export function ChokepointWorkspace() {
         onSelectSeries={handleSelectSeries}
         onOpenNewMatchModal={() => setNewMatchModalOpen(true)}
         isLiveMatch={isLiveMatch}
+        latestLiveGameNumber={liveSession?.series.games.length}
         currentGamePickCount={currentGamePickCount}
         onAdvanceLiveGame={handleAdvanceLiveGame}
         gameNumber={board.gameNumber}
         onSelectGame={handleSelectGame}
         burnedCount={board.burnedChamps.length}
         c9Side={board.c9Side}
+        sideToggleLocked={sideToggleLocked}
         onToggleC9Side={handleToggleC9Side}
+        canUndo={undoStack.length > 0}
+        onUndo={handleUndo}
         blueTeamName={board.blueTeamName}
         redTeamName={board.redTeamName}
         blueWinPct={blueWinPct}
@@ -704,12 +814,14 @@ export function ChokepointWorkspace() {
               nextTurn={solver.nextTurn}
               c9WinPct={solver.liveWinProb.c9WinPct}
               isLiveMatch={isLiveMatch}
+              latestLiveGameNumber={liveSession?.series.games.length}
               isBlankOpeningBoard={isBlankOpeningBoard}
               gameNumber={board.gameNumber}
               currentGamePickCount={currentGamePickCount}
               canPreviewBranchBBans={canPreviewBranchBBans}
               isPreviewingBranchBBans={previewTargets !== null}
               onAdvanceLiveGame={handleAdvanceLiveGame}
+              onSelectGame={handleSelectGame}
               onReopenPhase2={handleReopenPhase2}
               onPreviewBranchBBans={handlePreviewBranchBBans}
               onExitBranchBBans={handleExitBranchBBans}
@@ -740,6 +852,22 @@ export function ChokepointWorkspace() {
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
+                    {activeTargetChamp ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleClearSlot(
+                            board.activeTarget.side,
+                            board.activeTarget.kind,
+                            board.activeTarget.slotIndex
+                          );
+                          setShowPicker(false);
+                        }}
+                        className="rounded border border-[#E84057]/50 bg-[#E84057]/15 px-2 py-1 text-[11px] font-semibold text-[#F87171] hover:bg-[#E84057]/25"
+                      >
+                        Clear Slot ({activeTargetChamp})
+                      </button>
+                    ) : null}
                     <input
                       type="text"
                       value={pickerSearch}
@@ -1013,6 +1141,7 @@ export function ChokepointWorkspace() {
         onChangeOverrides={handleOverridesChange}
         onImportSeries={handleImportSeries}
         onResetSafePreset={handleResetSafePreset}
+        hasActiveLiveDraft={Boolean(liveSession)}
       />
 
       <MathSourcesDrawer

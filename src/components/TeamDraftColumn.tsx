@@ -77,12 +77,20 @@ export function TeamDraftColumn({
                 activeTarget.kind === "ban" &&
                 activeTarget.slotIndex === idx;
               return (
-                <button
+                <div
                   key={`${prefix}B${idx}`}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onSelectSlot(side, "ban", idx)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectSlot(side, "ban", idx);
+                    }
+                  }}
                   title={ban ? `${ban} (click to edit)` : `Ban ${idx + 1}`}
-                  className={`flex flex-col items-center gap-0.5 rounded border p-1 text-center transition-colors ${
+                  className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded border p-1 text-center transition-colors ${
                     isActive
                       ? "border-[#C8AA6E] bg-[#C8AA6E]/15 text-[#C8AA6E]"
                       : ban
@@ -92,6 +100,18 @@ export function TeamDraftColumn({
                 >
                   {ban ? (
                     <>
+                      <button
+                        type="button"
+                        aria-label={`Clear ban ${ban}`}
+                        title={`Clear ban ${ban}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearSlot(side, "ban", idx);
+                        }}
+                        className="absolute -right-1 -top-1 z-10 flex h-4 w-4 items-center justify-center rounded-full border border-[#262C36] bg-[#171B22] text-[10px] leading-none text-[#9AA4B2] hover:border-[#E84057] hover:bg-[#E84057]/20 hover:text-[#ECEFF4]"
+                      >
+                        ✕
+                      </button>
                       <ChampionAvatar name={ban} size="sm" banned />
                       <span className="w-full truncate text-[9px] font-medium leading-none line-through decoration-[#E84057]/70">
                         {ban}
@@ -102,7 +122,7 @@ export function TeamDraftColumn({
                       {prefix}B{idx + 1}
                     </span>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
@@ -134,6 +154,7 @@ export function TeamDraftColumn({
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     onSelectSlot(side, "pick", idx);
@@ -178,7 +199,7 @@ export function TeamDraftColumn({
                         {idx + 1} · {slot.role ?? "FLEX"}
                       </span>
                       {slot.flex ? (
-                        <span className="rounded bg-[#388BFD]/15 px-1 py-0.2 text-[9px] font-semibold text-[#388BFD]">
+                        <span className="rounded bg-[#388BFD]/15 px-1 py-0.5 text-[9px] font-semibold text-[#388BFD]">
                           FLEX
                         </span>
                       ) : null}
@@ -209,7 +230,7 @@ export function TeamDraftColumn({
                                 e.stopPropagation();
                                 onMoveOffRole(side, idx);
                               }}
-                              className="rounded bg-[#F59E0B]/25 px-1.5 py-0.2 text-[10px] font-bold text-[#FEF3C7] hover:bg-[#F59E0B]/40"
+                              className="rounded bg-[#F59E0B]/25 px-1.5 py-0.5 text-[10px] font-bold text-[#FEF3C7] hover:bg-[#F59E0B]/40"
                             >
                               Move → {offRole.primaryRole}
                             </button>

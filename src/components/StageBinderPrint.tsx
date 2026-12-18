@@ -6,6 +6,7 @@ import {
   createDefaultStageBinderConfig,
   isDefaultStageBinderConfig,
   loadStageBinderConfig,
+  resolveStageBinderCoreItemRows,
   saveStageBinderConfig,
   STAGE_BINDER_SECTIONS,
   toggleStageBinderSection,
@@ -202,7 +203,7 @@ export function StageBinderPrint({
       ) : null}
 
       {/* Dedicated @media print Single-Page Sheet (Only this renders on paper / PDF) */}
-      <div className="hidden print:block bg-white text-black p-2">
+      <div className="hidden print:block bg-white text-black p-1">
         <BinderHeader board={board} series={series} solver={solver} />
         <BinderSheetContent
           config={config}
@@ -229,8 +230,10 @@ function BinderHeader({
   series: ShowcaseSeries;
   solver: SolverResult;
 }) {
+  const coachedTeamName = board.c9Side === "B" ? board.blueTeamName : board.redTeamName;
+  const coachedTeamShort = coachedTeamName.includes("Cloud9") ? "C9" : coachedTeamName;
   return (
-    <div className="mb-2.5 flex items-center justify-between border-b-2 border-slate-900 pb-2">
+    <div className="mb-2.5 flex items-center justify-between border-b-2 border-slate-900 pb-2 print:mb-1.5 print:pb-1">
       <div>
         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
           JR // CHOKEPOINT · RIOT-LEGAL 1-PAGE LAN STAGE BINDER
@@ -241,7 +244,7 @@ function BinderHeader({
       </div>
       <div className="text-right text-[11px] text-slate-800">
         <div className="font-semibold">
-          C9 ({board.c9Side === "B" ? "Blue" : "Red"}): {solver.liveWinProb.c9WinPct.toFixed(1)}% ·{" "}
+          {coachedTeamShort} ({board.c9Side === "B" ? "Blue" : "Red"}): {solver.liveWinProb.c9WinPct.toFixed(1)}% ·{" "}
           {board.burnedChamps.length} Burned
         </div>
         <div className="text-[10px] text-slate-600">
@@ -298,13 +301,14 @@ function BinderSheetContent({
   const activeComp = topCall?.compProfile ?? solver.lockedCompProfile;
   const oppTeamName = board.c9Side === "B" ? board.redTeamName : board.blueTeamName;
   const c9TeamName = board.c9Side === "B" ? board.blueTeamName : board.redTeamName;
+  const coachedTeamShort = c9TeamName.includes("Cloud9") ? "C9" : c9TeamName;
   const pivots = solver.candidates.slice(1);
 
   return (
-    <div className="space-y-2.5 text-[11px] leading-snug text-slate-900">
+    <div className="space-y-2.5 text-[11px] leading-snug text-slate-900 print:space-y-1.5 print:leading-tight">
       {/* 1. Draft Board & Live Win-Rate */}
       {config.draftBoard ? (
-        <div className="break-inside-avoid rounded border border-slate-300 p-2.5">
+        <div className="break-inside-avoid rounded border border-slate-300 p-2.5 print:p-2">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
               Draft Board &amp; Empirical Draft Edge (GRID hold-out tested prior)
@@ -326,7 +330,7 @@ function BinderSheetContent({
               </div>
               <div className="mt-1 grid grid-cols-1 gap-0.5">
                 {board.bluePicks.map((s, idx) => (
-                  <div key={`bp-${idx}`} className="flex items-center justify-between border-b border-slate-100 py-0.2">
+                  <div key={`bp-${idx}`} className="flex items-center justify-between border-b border-slate-100 py-px">
                     <span className="text-slate-600">
                       B{idx + 1} {s.role ?? "FLEX"}
                       {s.playerName ? ` · ${s.playerName}` : ""}
@@ -349,7 +353,7 @@ function BinderSheetContent({
               </div>
               <div className="mt-1 grid grid-cols-1 gap-0.5">
                 {board.redPicks.map((s, idx) => (
-                  <div key={`rp-${idx}`} className="flex items-center justify-between border-b border-slate-100 py-0.2">
+                  <div key={`rp-${idx}`} className="flex items-center justify-between border-b border-slate-100 py-px">
                     <span className="text-slate-600">
                       R{idx + 1} {s.role ?? "FLEX"}
                       {s.playerName ? ` · ${s.playerName}` : ""}
@@ -363,10 +367,10 @@ function BinderSheetContent({
             </div>
           </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 pt-1 text-[10px] text-slate-700">
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 pt-1 text-[10px] text-slate-700 print:mt-1 print:pt-0.5">
             <span>
               <strong>
-                C9 Comp Profile ({topCall ? `After #1 Call · ${activeComp.totalPicked}/5` : `Locked ${activeComp.totalPicked}/5`}):
+                {coachedTeamShort} Comp Profile ({topCall ? `After #1 Call · ${activeComp.totalPicked}/5` : `Locked ${activeComp.totalPicked}/5`}):
               </strong>{" "}
               {activeComp.adCount} AD · {activeComp.apCount} AP
               {activeComp.mixedCount > 0 ? ` · ${activeComp.mixedCount} Mix` : ""} ·{" "}
@@ -379,7 +383,7 @@ function BinderSheetContent({
 
       {/* 2. #1 CHOKEPOINT Call + Branch A/B + Ban/Steal Risk */}
       {config.primaryCall ? (
-        <div className="break-inside-avoid rounded border border-slate-300 p-2.5">
+        <div className="break-inside-avoid rounded border border-slate-300 p-2.5 print:p-2">
           {topCall ? (
             <>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
@@ -433,7 +437,7 @@ function BinderSheetContent({
           ) : (
             <div>
               <div className="font-bold uppercase tracking-wider text-slate-950">
-                Draft Complete (5/5 Locked) — Projected C9 Win Rate{" "}
+                Draft Complete (5/5 Locked) — Projected {coachedTeamShort} Win Rate{" "}
                 {solver.liveWinProb.c9WinPct.toFixed(1)}%
               </div>
               <p className="mt-0.5 text-slate-700">
@@ -453,7 +457,7 @@ function BinderSheetContent({
           }`}
         >
           {config.earlyRiftMacro ? (
-            <div className="break-inside-avoid rounded border border-slate-300 p-2.5">
+            <div className="break-inside-avoid rounded border border-slate-300 p-2.5 print:p-2">
               <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-700">
                 Early Rift Macro &amp; Patch {patchMajor} Clocks
               </div>
@@ -497,7 +501,7 @@ function BinderSheetContent({
           ) : null}
 
           {config.enemyTendencies ? (
-            <div className="break-inside-avoid rounded border border-slate-300 p-2.5">
+            <div className="break-inside-avoid rounded border border-slate-300 p-2.5 print:p-2">
               <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-700">
                 {oppTeamName} Repeat Tendencies &amp; Open Role Threats
               </div>
@@ -552,7 +556,7 @@ function BinderSheetContent({
 
       {/* 5. Burned Fearless Ledger */}
       {config.burnedLedger ? (
-        <div className="break-inside-avoid rounded border border-slate-300 p-2.5">
+        <div className="break-inside-avoid rounded border border-slate-300 p-2.5 print:p-2">
           <div className="mb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
             Hard Fearless Burned Ledger ({board.burnedChamps.length} Locked Out from Games 1–
             {Math.max(1, board.gameNumber - 1)} · Bans Reset Each Game)
@@ -567,11 +571,11 @@ function BinderSheetContent({
 
       {/* 6. Core Items & Player GD@14 (Optional Deeper Macro Toggle) */}
       {config.coreItemsGd14 ? (
-        <div className="break-inside-avoid rounded border border-slate-300 p-2.5">
+        <div className="break-inside-avoid rounded border border-slate-300 p-2.5 print:p-2">
           <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-700">
             Historical GRID Core Items &amp; Player GD@14
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 print:gap-2">
             {[
               {
                 label: c9TeamName,
@@ -583,47 +587,51 @@ function BinderSheetContent({
                 team: oppTeam,
                 slots: board.c9Side === "B" ? board.redPicks : board.bluePicks,
               },
-            ].map((sideInfo) => (
-              <div key={sideInfo.label}>
-                <div className="font-bold text-slate-900">{sideInfo.label}</div>
-                <div className="mt-0.5 space-y-0.5 text-[10px] text-slate-800">
-                  {sideInfo.slots.map((slot, idx) => {
-                    const pProf = sideInfo.team?.players.find(
-                      (p) =>
-                        (slot.playerName && p.name === slot.playerName) ||
-                        (!slot.playerName && p.role === slot.role)
-                    );
-                    const refChamp = slot.champ ?? pProf?.pool[0]?.champ ?? null;
-                    const items = refChamp
-                      ? (champMap.get(refChamp)?.coreItems ?? [])
-                          .slice(0, 3)
-                          .map((it) => it.name)
-                          .join(", ")
-                      : "";
-                    const gdVal = pProf?.avgGD14;
-                    const gdText =
-                      typeof gdVal === "number"
-                        ? `${gdVal >= 0 ? "+" : ""}${gdVal} GD@14`
-                        : "—";
-                    return (
-                      <div key={`${sideInfo.label}-${idx}`} className="border-b border-slate-100 py-0.2">
-                        <span className="font-semibold">
-                          {slot.role ?? "FLEX"} {slot.playerName ?? pProf?.name ?? ""}:
-                        </span>{" "}
-                        <span>{gdText}</span>
-                        {refChamp ? (
-                          <span className="text-slate-600">
-                            {" "}
-                            · {refChamp}
-                            {items ? ` [${items}]` : ""}
-                          </span>
-                        ) : null}
-                      </div>
-                    );
-                  })}
+            ].map((sideInfo) => {
+              const rows = resolveStageBinderCoreItemRows(
+                board,
+                sideInfo.team,
+                sideInfo.slots,
+                champMap
+              );
+              return (
+                <div key={sideInfo.label}>
+                  <div className="font-bold text-slate-900">{sideInfo.label}</div>
+                  <div className="mt-0.5 space-y-0.5 text-[10px] text-slate-800 print:space-y-0">
+                    {rows.map((row, idx) => {
+                      const gdText =
+                        row.avgGD14 !== null
+                          ? `${row.avgGD14 >= 0 ? "+" : ""}${row.avgGD14} GD@14`
+                          : "—";
+                      const itemsText = row.items.join(", ");
+                      return (
+                        <div key={`${sideInfo.label}-${idx}`} className="border-b border-slate-100 py-px">
+                          <span className="font-semibold">
+                            {row.role ?? "FLEX"} {row.playerName}:
+                          </span>{" "}
+                          <span>{gdText}</span>
+                          {row.isLocked && row.refChamp ? (
+                            <span className="text-slate-600">
+                              {" "}
+                              · {row.refChamp}
+                              {itemsText ? ` [${itemsText}]` : ""}
+                            </span>
+                          ) : row.refChamp ? (
+                            <span className="text-slate-600">
+                              {" "}
+                              · Open (Top Avail: {row.refChamp}
+                              {itemsText ? ` [${itemsText}]` : ""})
+                            </span>
+                          ) : (
+                            <span className="italic text-slate-400"> · Open</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : null}

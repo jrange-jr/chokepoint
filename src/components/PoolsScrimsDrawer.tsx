@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from "react";
-import { validateAndParseGridUpload } from "@/engine/grid-upload";
+import { validateAndParseGridUpload, validateAndParseGridUploadStream } from "@/engine/grid-upload";
 import type { TeamRole } from "@/engine/grid-invariants";
 import type {
   ChampionAggregate,
@@ -22,6 +22,7 @@ interface PoolsScrimsDrawerProps {
   onChangeOverrides: (next: ScrimOverride[]) => void;
   onImportSeries: (label: string, games: ShowcaseGame[]) => void;
   onResetSafePreset: () => void;
+  hasActiveLiveDraft?: boolean;
 }
 
 export function PoolsScrimsDrawer({
@@ -35,6 +36,7 @@ export function PoolsScrimsDrawer({
   onChangeOverrides,
   onImportSeries,
   onResetSafePreset,
+  hasActiveLiveDraft = false,
 }: PoolsScrimsDrawerProps) {
   const [customChamp, setCustomChamp] = useState("");
   const [customMode, setCustomMode] = useState<"HOT" | "NERF">("HOT");
@@ -42,6 +44,8 @@ export function PoolsScrimsDrawer({
   const [customDeltaPct, setCustomDeltaPct] = useState("");
   const [customOverrideError, setCustomOverrideError] = useState("");
   const [uploadReport, setUploadReport] = useState<UploadValidationResult | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   if (!open) return null;
 
@@ -79,13 +83,31 @@ export function PoolsScrimsDrawer({
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const res = validateAndParseGridUpload(text, file.size);
-    setUploadReport(res);
-    if (res.ok && res.importedGames && res.importedGames.length > 0) {
-      onImportSeries(res.seriesLabel ?? file.name, res.importedGames);
+    setIsUploading(true);
+    try {
+      const res = await validateAndParseGridUploadStream(file, {
+        byteLength: file.size,
+        fileName: file.name,
+      });
+      setUploadReport(res);
+      if (res.ok && res.importedGames && res.importedGames.length > 0) {
+        onImportSeries(res.seriesLabel ?? file.name, res.importedGames);
+      }
+    } catch (err) {
+      setUploadReport({
+        ok: false,
+        errors: [
+          {
+            row: 1,
+            code: "file-read-error",
+            message: err instanceof Error ? err.message : "Failed to read local file stream.",
+          },
+        ],
+      });
+    } finally {
+      setIsUploading(false);
+      e.target.value = "";
     }
-    e.target.value = "";
   };
 
   const runMalformedSelfTest = () => {
@@ -397,7 +419,12 @@ export function PoolsScrimsDrawer({
               <button
                 type="button"
                 onClick={() => {
+                  if (hasActiveLiveDraft) {
+                    setConfirmingReset(true);
+                    return;
+                  }
                   setUploadReport(null);
+                  setConfirmingReset(false);
                   onResetSafePreset();
                 }}
                 className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] font-medium text-[#388BFD] hover:border-[#388BFD]/60"
@@ -407,13 +434,46 @@ export function PoolsScrimsDrawer({
             </div>
           </div>
 
+          {confirmingReset ? (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded border border-[#F59E0B]/50 bg-[#F59E0B]/10 px-2.5 py-2 text-xs text-[#ECEFF4]">
+              <span>Wipe active Live Match draft and reset to safe preset?</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmingReset(false);
+                    setUploadReport(null);
+                    onResetSafePreset();
+                  }}
+                  className="rounded bg-[#E84057] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#DC2626]"
+                >
+                  Confirm Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  className="rounded border border-[#262C36] bg-[#0F1217] px-2.5 py-1 text-[11px] font-medium text-[#9AA4B2] hover:text-[#ECEFF4]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <input
             type="file"
             accept=".json,.jsonl"
+            disabled={isUploading}
             aria-label="Upload local GRID JSON or JSONL file"
             onChange={handleFileChange}
             className="block w-full text-xs text-[#9AA4B2] file:mr-3 file:rounded file:border file:border-[#262C36] file:bg-[#0F1217] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#ECEFF4] hover:file:border-[#388BFD]"
           />
+
+          {isUploading ? (
+            <div className="mt-2 text-[11px] font-medium text-[#388BFD]">
+              Scanning local GRID stream (0 bytes uploaded)…
+            </div>
+          ) : null}
 
           {uploadReport ? (
             <div

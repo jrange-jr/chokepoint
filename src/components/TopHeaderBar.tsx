@@ -13,13 +13,17 @@ interface TopHeaderBarProps {
   onSelectSeries: (id: string) => void;
   onOpenNewMatchModal: () => void;
   isLiveMatch: boolean;
+  latestLiveGameNumber?: number;
   currentGamePickCount: number;
   onAdvanceLiveGame: () => void;
   gameNumber: number;
   onSelectGame: (g: number) => void;
   burnedCount: number;
   c9Side: TeamSide;
+  sideToggleLocked?: boolean;
   onToggleC9Side: (side: TeamSide) => void;
+  canUndo?: boolean;
+  onUndo?: () => void;
   blueTeamName: string;
   redTeamName: string;
   blueWinPct: number;
@@ -49,13 +53,17 @@ export function TopHeaderBar({
   onSelectSeries,
   onOpenNewMatchModal,
   isLiveMatch,
+  latestLiveGameNumber,
   currentGamePickCount,
   onAdvanceLiveGame,
   gameNumber,
   onSelectGame,
   burnedCount,
   c9Side,
+  sideToggleLocked = false,
   onToggleC9Side,
+  canUndo = false,
+  onUndo,
   blueTeamName,
   redTeamName,
   blueWinPct,
@@ -134,6 +142,10 @@ export function TopHeaderBar({
   const activeSeries = seriesList.find((s) => s.seriesId === selectedSeriesId) ?? seriesList[0];
   const redWinPct = Math.round((100 - blueWinPct) * 10) / 10;
   const deltaStr = `${winDeltaPct >= 0 ? "+" : ""}${winDeltaPct.toFixed(1)}%`;
+  const hasCloud9Team = blueTeamName.includes("Cloud9") || redTeamName.includes("Cloud9");
+  const coachedTeamName = c9Side === "B" ? blueTeamName : redTeamName;
+  const coachedTeamShort = coachedTeamName.includes("Cloud9") ? "C9" : coachedTeamName;
+  const effectiveLatestLiveGame = latestLiveGameNumber ?? activeSeries?.games.length ?? gameNumber;
 
   const syncBadge =
     bridgeStatus === "connected"
@@ -202,8 +214,12 @@ export function TopHeaderBar({
               const gameData = activeSeries?.games[g - 1];
               const isSelected = g === gameNumber;
               const isAvailable = Boolean(gameData);
-              const hasOutcome = !isLiveMatch && Boolean(gameData) && g < 4;
-              const c9Won = gameData?.teams.find((t) => t.name.includes("Cloud9"))?.won;
+              const anyTeamWon = Boolean(gameData?.teams.some((t) => t.won));
+              const hasOutcome = !isLiveMatch && anyTeamWon;
+              const perspectiveTeam =
+                gameData?.teams.find((t) => t.name.includes("Cloud9")) ??
+                gameData?.teams.find((t) => t.side === c9Side);
+              const c9Won = perspectiveTeam?.won;
               return (
                 <button
                   key={g}
@@ -234,7 +250,16 @@ export function TopHeaderBar({
             >
               G{gameNumber} · {burnedCount} Burned ▾
             </button>
-            {isLiveMatch && gameNumber < 5 ? (
+            {isLiveMatch && gameNumber < effectiveLatestLiveGame ? (
+              <button
+                type="button"
+                onClick={() => onSelectGame(effectiveLatestLiveGame)}
+                title={`Jump back to latest live Game ${effectiveLatestLiveGame} without altering earlier games`}
+                className="ml-0.5 whitespace-nowrap rounded border border-[#388BFD]/45 bg-[#388BFD]/15 px-1.5 2xl:px-2 py-0.5 text-xs font-semibold text-[#388BFD] hover:bg-[#388BFD]/25 transition-colors"
+              >
+                View Latest Game (G{effectiveLatestLiveGame}) →
+              </button>
+            ) : isLiveMatch && gameNumber < 5 ? (
               <button
                 type="button"
                 disabled={currentGamePickCount === 0}
@@ -372,24 +397,60 @@ export function TopHeaderBar({
             ) : null}
           </div>
 
+          {onUndo ? (
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={onUndo}
+              title={canUndo ? "Undo last draft edit (Cmd/Ctrl+Z)" : "Nothing to undo"}
+              className={`whitespace-nowrap rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                canUndo
+                  ? "border-[#262C36] bg-[#171B22] text-[#ECEFF4] hover:border-[#388BFD]/60"
+                  : "border-[#262C36] bg-[#171B22]/60 text-[#4B5563] cursor-not-allowed"
+              }`}
+            >
+              ↺ Undo
+            </button>
+          ) : null}
+
           <div className="flex items-center rounded border border-[#262C36] bg-[#0F1217] p-0.5 text-xs">
             <button
               type="button"
+              disabled={sideToggleLocked && c9Side !== "B"}
               onClick={() => onToggleC9Side("B")}
+              title={
+                sideToggleLocked && c9Side !== "B"
+                  ? "Historical match: Cloud9 Kia played Red Side in this game. Use + New Live Match to swap sides."
+                  : "Coach Blue Side"
+              }
               className={`rounded px-1.5 2xl:px-2 py-0.5 font-medium ${
-                c9Side === "B" ? "bg-[#388BFD]/20 text-[#388BFD]" : "text-[#9AA4B2] hover:text-[#ECEFF4]"
+                c9Side === "B"
+                  ? "bg-[#388BFD]/20 text-[#388BFD]"
+                  : sideToggleLocked
+                  ? "text-[#4B5563] opacity-45 cursor-not-allowed"
+                  : "text-[#9AA4B2] hover:text-[#ECEFF4]"
               }`}
             >
-              C9 Blue
+              {hasCloud9Team || isLiveMatch ? "C9 Blue" : `Blue (${blueTeamName})`}
             </button>
             <button
               type="button"
+              disabled={sideToggleLocked && c9Side !== "R"}
               onClick={() => onToggleC9Side("R")}
+              title={
+                sideToggleLocked && c9Side !== "R"
+                  ? "Historical match: Cloud9 Kia played Blue Side in this game. Use + New Live Match to swap sides."
+                  : "Coach Red Side"
+              }
               className={`rounded px-1.5 2xl:px-2 py-0.5 font-medium ${
-                c9Side === "R" ? "bg-[#E84057]/20 text-[#E84057]" : "text-[#9AA4B2] hover:text-[#ECEFF4]"
+                c9Side === "R"
+                  ? "bg-[#E84057]/20 text-[#E84057]"
+                  : sideToggleLocked
+                  ? "text-[#4B5563] opacity-45 cursor-not-allowed"
+                  : "text-[#9AA4B2] hover:text-[#ECEFF4]"
               }`}
             >
-              C9 Red
+              {hasCloud9Team || isLiveMatch ? "C9 Red" : `Red (${redTeamName})`}
             </button>
           </div>
 
@@ -448,7 +509,7 @@ export function TopHeaderBar({
               </>
             ) : (
               <span>
-                Locked Draft · C9{" "}
+                Locked Draft · {coachedTeamShort}{" "}
                 <strong className="font-semibold text-[#ECEFF4]">{c9WinPct.toFixed(1)}%</strong>
               </span>
             )}

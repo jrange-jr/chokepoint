@@ -34,8 +34,8 @@
 - This is a Stage 1 historical hold-out receipt, not live-scrim or prospective competitive validation.
 
 ## 4. Client-Side Bitmask Dual-Solver Latency (`npm run bench`, n=150 runs)
-- **p50 Latency:** `0.229 ms`
-- **p95 Latency:** `1.637 ms` (target `< 20 ms`)
-- **Max Latency:** `3.229 ms`
+- **p50 Latency:** `0.206 ms`
+- **p95 Latency:** `1.416 ms` (target `< 20 ms`)
+- **Max Latency:** `1.694 ms`
 - **Mean Nodes Visited / TT Hits:** `46` nodes / `4` TT hits
 - **Cloud Compute Cost:** `$0.00 / series` (100% deterministic TypeScript)

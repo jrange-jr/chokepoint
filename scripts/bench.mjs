@@ -81,12 +81,39 @@ function main() {
   console.log("=== CHOKEPOINT BENCHMARK RESULTS ===");
   console.log(JSON.stringify(summary, null, 2));
 
+  const aggBytes = fs.statSync(path.resolve("src/data/grid-aggregates.json")).size;
+  const aggKb = (aggBytes / 1024).toFixed(1);
+  const bt = rawData.meta.backtest;
+  const p15Games = rawData.meta.patchGames?.["15.x"] ?? rawData.patchObjectives["15.x"].games;
+  const p16Games = rawData.meta.patchGames?.["16.x"] ?? rawData.patchObjectives["16.x"].games;
+  const p15SharePct = Math.round((rawData.meta.patch15Share ?? 0.74) * 100);
+  const p16SharePct = Math.round((rawData.meta.patch16Share ?? 0.26) * 100);
+  const p15Weight = rawData.meta.patchRecencyWeights?.["15.x"] ?? 0.5;
+  const p16Weight = rawData.meta.patchRecencyWeights?.["16.x"] ?? 1;
+  const snapWin = rawData.meta.goldAt14SnapshotWindowSec ?? [810, 870];
+
+  const holdoutSection = bt
+    ? `## 3. Chronological GRID Hold-Out (${bt.trainingPatch} Train → ${bt.holdoutPatch} Hold-Out)
+- **Train / Hold-Out Games:** \`${bt.trainingGames.toLocaleString("en-US")}\` / \`${bt.holdoutGames.toLocaleString("en-US")}\`
+- **Fitted Champion Scale:** \`${bt.fittedChampionScale.toFixed(3)}\` (${bt.modelName})
+- **Draft Prior:** Brier \`${bt.model.brier.toFixed(3)}\`, log-loss \`${bt.model.logLoss.toFixed(3)}\`
+- **Side-Only Baseline:** Brier \`${bt.sideBaseline.brier.toFixed(3)}\`, log-loss \`${bt.sideBaseline.logLoss.toFixed(3)}\`
+- **Measured Improvement:** Brier \`${bt.brierImprovement.toFixed(3)}\`, log-loss \`${bt.logLossImprovement.toFixed(3)}\` at stored \`0.001\` precision; no predictive lift is claimed
+- This is a Stage 1 historical hold-out receipt, not live-scrim or prospective competitive validation.`
+    : `## 3. Chronological GRID Hold-Out
+- No chronological hold-out metadata found in \`src/data/grid-aggregates.json\`.`;
+
   const md = `# BENCHMARK_RESULTS.md — CHOKEPOINT Measured GRID & Solver Benchmarks
 
 ## 1. 745-Series GRID Data Compilation & Role Inference Coverage
 - **Series Compiled:** \`${rawData.meta.seriesCount}\` (${rawData.meta.c9SeriesCount} \`Cloud9 Kia\` series, ${rawData.meta.dateRange}, patches \`${rawData.meta.patchRange}\`)
 - **Completed Games:** \`${rawData.meta.gamesCount}\`
-- **Compiled Aggregate Size:** \`${(fs.statSync(path.resolve("src/data/grid-aggregates.json")).size / 1024).toFixed(1)} KB\` (strictly \`< 1.5 MB\`, zero raw event streams)
+- **Compiled Aggregate Size:** \`${aggBytes.toLocaleString("en-US")}\` bytes (\`${aggKb} KB\`, strictly \`< 1.0 MB\`, zero raw event streams)
+- **Champion Catalog:** \`${rawData.champions.length}\` Data Dragon \`${rawData.champions[0]?.ddragonVersion ?? "16.24.1"}\` champions; all IDs fit in the \`192\`-bit Fearless mask
+- **Corpus / Recency:** \`${rawData.meta.dateRange}\`, patches \`${rawData.meta.patchRange}\`; patch \`15.x\` weight \`${Number(p15Weight).toFixed(1)}\`, patch \`16.x\` weight \`${Number(p16Weight).toFixed(1)}\`
+- **Patch Split:** \`${p15Games.toLocaleString("en-US")}\` patch \`15.x\` games (\`${p15SharePct}%\`), \`${p16Games.toLocaleString("en-US")}\` patch \`16.x\` games (\`${p16SharePct}%\`)
+- **14:00 Gold Snapshots:** \`${(rawData.meta.goldAt14SnapshotGames ?? 0).toLocaleString("en-US")}/${rawData.meta.gamesCount.toLocaleString("en-US")}\` games recovered from reconciled ticks in \`[${snapWin[0]}, ${snapWin[1]}]s\`
+- **Duo / Matchup Rows:** \`${rawData.meta.duoRowsAvailable ?? rawData.duos.length}\` / \`${(rawData.meta.matchupRowsAvailable ?? rawData.matchups.length).toLocaleString("en-US")}\`; rows truncated \`${rawData.meta.duoRowsTruncated ?? 0}\` / \`${rawData.meta.matchupRowsTruncated ?? 0}\`
 - **3-Signal Role Inference (\`TOP/JGL/MID/BOT/SUP\`):**
   - Total Player-Games Inferred: \`${rawData.meta.roleInference.totalPlayerGames}\`
   - Signal A (Starter Items + Early Jungle Camps): \`${rawData.meta.roleInference.signalACoveragePct}%\`
@@ -103,7 +130,9 @@ function main() {
 | Turret Plates (Team-Dedup Outer T1 / All-Tier) | \`${rawData.patchObjectives["15.x"].turretPlates.avgPerGame}/g\` (\`${rawData.patchObjectives["15.x"].turretPlates.medianClockSec}s\`) | \`${rawData.patchObjectives["16.x"].turretPlates.avgPerGame}/g\` Outer T1 · \`${rawData.patchObjectives["16.x"].turretPlates.allTiersAvgPerGame ?? rawData.patchObjectives["16.x"].turretPlates.avgPerGame}/g\` All-Tier (\`${rawData.patchObjectives["16.x"].turretPlates.medianClockSec}s\`) |
 | First Tower Median | \`${rawData.patchObjectives["15.x"].firstTower.medianClockSec}s\` | \`${rawData.patchObjectives["16.x"].firstTower.medianClockSec}s\` |
 
-## 3. Client-Side Bitmask Dual-Solver Latency (\`npm run bench\`, n=${iterations} runs)
+${holdoutSection}
+
+## 4. Client-Side Bitmask Dual-Solver Latency (\`npm run bench\`, n=${iterations} runs)
 - **p50 Latency:** \`${summary.p50Ms} ms\`
 - **p95 Latency:** \`${summary.p95Ms} ms\` (target \`< 20 ms\`)
 - **Max Latency:** \`${summary.maxMs} ms\`

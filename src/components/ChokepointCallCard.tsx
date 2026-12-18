@@ -12,12 +12,14 @@ interface ChokepointCallCardProps {
   nextTurn: NextDraftTurn | null;
   c9WinPct: number;
   isLiveMatch: boolean;
+  latestLiveGameNumber?: number;
   isBlankOpeningBoard?: boolean;
   gameNumber: number;
   currentGamePickCount: number;
   canPreviewBranchBBans: boolean;
   isPreviewingBranchBBans: boolean;
   onAdvanceLiveGame: () => void;
+  onSelectGame?: (g: number) => void;
   onReopenPhase2: () => void;
   onPreviewBranchBBans: (targets: readonly string[]) => void;
   onExitBranchBBans: () => void;
@@ -36,12 +38,14 @@ export function ChokepointCallCard({
   nextTurn,
   c9WinPct,
   isLiveMatch,
+  latestLiveGameNumber,
   isBlankOpeningBoard = false,
   gameNumber,
   currentGamePickCount,
   canPreviewBranchBBans,
   isPreviewingBranchBBans,
   onAdvanceLiveGame,
+  onSelectGame,
   onReopenPhase2,
   onPreviewBranchBBans,
   onExitBranchBBans,
@@ -139,7 +143,15 @@ export function ChokepointCallCard({
             >
               Reopen Phase-2 Picks (4–5)
             </button>
-            {draftComplete && isLiveMatch && gameNumber < 5 && currentGamePickCount > 0 ? (
+            {draftComplete && isLiveMatch && latestLiveGameNumber && gameNumber < latestLiveGameNumber && onSelectGame ? (
+              <button
+                type="button"
+                onClick={() => onSelectGame(latestLiveGameNumber)}
+                className="rounded bg-[#388BFD] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2F7AE5]"
+              >
+                View Latest Game (G{latestLiveGameNumber}) →
+              </button>
+            ) : draftComplete && isLiveMatch && gameNumber < 5 && currentGamePickCount > 0 ? (
               <button
                 type="button"
                 onClick={onAdvanceLiveGame}

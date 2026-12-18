@@ -1,3 +1,11 @@
+import type { TeamRole } from "./grid-invariants";
+import type {
+  ChampionAggregate,
+  DraftBoardState,
+  DraftSlotAssignment,
+  TeamAggregate,
+} from "./types";
+
 export type StageBinderSectionKey =
   | "draftBoard"
   | "primaryCall"
@@ -142,4 +150,77 @@ export function saveStageBinderConfig(
   } catch {
     // Ignore storage quota errors cleanly
   }
+}
+
+export interface StageBinderCoreItemRow {
+  role: TeamRole | null;
+  playerName: string;
+  avgGD14: number | null;
+  isLocked: boolean;
+  refChamp: string | null;
+  items: string[];
+}
+
+export function buildStageBinderUnavailableSet(board: DraftBoardState): Set<string> {
+  const unavailable = new Set<string>();
+  for (const ch of board.burnedChamps) {
+    if (ch && ch.trim()) unavailable.add(ch.trim());
+  }
+  for (const ch of [...board.blueBans, ...board.redBans]) {
+    if (ch && ch.trim()) unavailable.add(ch.trim());
+  }
+  for (const slot of [...board.bluePicks, ...board.redPicks]) {
+    if (slot.champ && slot.champ.trim()) unavailable.add(slot.champ.trim());
+  }
+  return unavailable;
+}
+
+export function resolveStageBinderCoreItemRows(
+  board: DraftBoardState,
+  team: TeamAggregate | undefined,
+  slots: readonly DraftSlotAssignment[],
+  champMap: ReadonlyMap<string, ChampionAggregate>
+): StageBinderCoreItemRow[] {
+  const unavailable = buildStageBinderUnavailableSet(board);
+  const unavailableLower = new Set([...unavailable].map((s) => s.toLowerCase()));
+  const usedOpenReminders = new Set<string>();
+
+  return slots.map((slot) => {
+    const pProf =
+      team?.players.find(
+        (p) =>
+          (slot.playerName && p.name === slot.playerName) ||
+          (!slot.playerName && p.isStarter && p.role === slot.role)
+      ) ??
+      team?.players.find((p) => !slot.playerName && p.role === slot.role);
+
+    let refChamp: string | null = null;
+    const isLocked = Boolean(slot.champ);
+
+    if (slot.champ) {
+      refChamp = slot.champ;
+    } else if (pProf) {
+      for (const cp of pProf.pool) {
+        const key = cp.champ.trim().toLowerCase();
+        if (!key) continue;
+        if (unavailableLower.has(key) || usedOpenReminders.has(key)) continue;
+        usedOpenReminders.add(key);
+        refChamp = cp.champ;
+        break;
+      }
+    }
+
+    const items = refChamp
+      ? (champMap.get(refChamp)?.coreItems ?? []).slice(0, 3).map((it) => it.name)
+      : [];
+
+    return {
+      role: slot.role,
+      playerName: slot.playerName ?? pProf?.name ?? "",
+      avgGD14: typeof pProf?.avgGD14 === "number" ? pProf.avgGD14 : null,
+      isLocked,
+      refChamp,
+      items,
+    };
+  });
 }

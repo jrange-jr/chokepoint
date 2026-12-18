@@ -13,8 +13,8 @@ body {
 
 @media print {
   @page {
-    size: letter portrait;
-    margin: 0.4in;
+    size: auto;
+    margin: 0.34in;
   }
 
   body {

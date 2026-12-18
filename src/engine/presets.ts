@@ -188,10 +188,13 @@ export function advanceLiveMatchToNextGame(
     });
   };
 
+  const firstPickSide = currentBoard.firstPickSide ?? "blue";
+
   const completedGameSnapshot: ShowcaseSeries["games"][number] = {
     seq: curSeq,
     patch: currentBoard.patch,
     duration: 0,
+    firstPickSide,
     priorBurned: [...currentBoard.burnedChamps],
     draftActions: completedActions,
     teams: [
@@ -220,6 +223,39 @@ export function advanceLiveMatchToNextGame(
   const nextBlueName = sideForNext === "B" ? c9Name : oppName;
   const nextRedName = sideForNext === "B" ? oppName : c9Name;
 
+  // Earlier-game non-truncation guard: if later games already exist, preserve them
+  // and update their cumulative priorBurned rather than deleting G(curSeq+1)+.
+  const laterGames = series.games
+    .filter((g) => g.seq > curSeq)
+    .sort((a, b) => a.seq - b.seq);
+
+  if (laterGames.length > 0) {
+    const runningBurned = [...nextBurned];
+    const updatedLaterGames = laterGames.map((lg) => {
+      const updatedLg: ShowcaseSeries["games"][number] = {
+        ...lg,
+        priorBurned: [...runningBurned],
+      };
+      for (const da of lg.draftActions) {
+        if (da.kind === "pick" && da.characterId && !runningBurned.includes(da.characterId)) {
+          runningBurned.push(da.characterId);
+        }
+      }
+      return updatedLg;
+    });
+    const preservedGames = series.games
+      .filter((g) => g.seq < curSeq)
+      .concat([completedGameSnapshot], updatedLaterGames);
+    const updatedSeries: ShowcaseSeries = {
+      ...series,
+      games: preservedGames,
+    };
+    return {
+      series: updatedSeries,
+      board: buildBoardFromSeries(updatedSeries, nextSeq, data),
+    };
+  }
+
   const nextBlueTeam = buildTeamRosterForLive(nextBlueName, "B", data);
   const nextRedTeam = buildTeamRosterForLive(nextRedName, "R", data);
 
@@ -227,6 +263,7 @@ export function advanceLiveMatchToNextGame(
     seq: nextSeq,
     patch: currentBoard.patch,
     duration: 0,
+    firstPickSide,
     priorBurned: nextBurned,
     draftActions: [],
     teams: [nextBlueTeam, nextRedTeam],
@@ -238,22 +275,34 @@ export function advanceLiveMatchToNextGame(
 
   const updatedSeries: ShowcaseSeries = {
     ...series,
+    teamsLabel: `${nextBlueName} vs ${nextRedName}`,
     games: priorGames,
   };
+
+  const nextBlueSlots = buildEmptySlotsFromRoster(nextBlueTeam.players);
+  const nextRedSlots = buildEmptySlotsFromRoster(nextRedTeam.players);
 
   const nextBoard: DraftBoardState = {
     seriesId: series.seriesId,
     gameNumber: nextSeq,
     patch: currentBoard.patch,
     c9Side: sideForNext,
+    firstPickSide,
     blueTeamName: nextBlueName,
     redTeamName: nextRedName,
     burnedChamps: nextBurned,
     blueBans: [null, null, null, null, null],
     redBans: [null, null, null, null, null],
-    bluePicks: buildEmptySlotsFromRoster(nextBlueTeam.players),
-    redPicks: buildEmptySlotsFromRoster(nextRedTeam.players),
-    activeTarget: { side: sideForNext, kind: "pick", slotIndex: 0 },
+    bluePicks: nextBlueSlots,
+    redPicks: nextRedSlots,
+    activeTarget:
+      getNextDraftTurn(
+        [null, null, null, null, null],
+        [null, null, null, null, null],
+        nextBlueSlots,
+        nextRedSlots,
+        firstPickSide
+      ) ?? { side: sideForNext, kind: "pick", slotIndex: 0 },
   };
 
   return { series: updatedSeries, board: nextBoard };
@@ -321,8 +370,11 @@ export function buildBoardFromSeries(
     raw: Array<{ champ: string; role: TeamRole; playerName?: string }>,
     teamRoster: typeof blueTeam.players
   ) => {
+    const lockedCount = Math.min(openCount, raw.length);
+    const usedRoles = new Set(raw.slice(0, lockedCount).map((r) => r.role));
+    const remRoles = ROLES.filter((r) => !usedRoles.has(r));
     const slots = Array.from({ length: 5 }, (_, i) => {
-      if (i < openCount && raw[i]) {
+      if (i < lockedCount && raw[i]) {
         const cObj = data.champions.find((c) => c.name === raw[i].champ);
         return {
           champ: raw[i].champ,
@@ -331,9 +383,7 @@ export function buildBoardFromSeries(
           playerName: raw[i].playerName,
         };
       }
-      const usedRoles = new Set(raw.slice(0, openCount).map((r) => r.role));
-      const remRoles = ROLES.filter((r) => !usedRoles.has(r));
-      const fallbackRole = remRoles[i - openCount] ?? ROLES[i];
+      const fallbackRole = remRoles[i - lockedCount] ?? ROLES[i];
       const pMatch = teamRoster.find((p) => p.role === fallbackRole);
       return {
         champ: null,
@@ -501,3 +551,26 @@ export function buildBoardAtDraftStep(
     activeTarget,
   };
 }
+
+export {
+  advanceLiveBo5Game,
+  clearDraftBoardSlot,
+  cloneDraftBoard,
+  cloneLiveBo5Session,
+  createLiveBo5Session,
+  flipLiveBo5Side,
+  LIVE_BO5_STORAGE_KEY,
+  loadLiveBo5Session,
+  MAX_UNDO_DEPTH,
+  normalizeLiveBo5Session,
+  popUndoSnapshot,
+  pushUndoSnapshot,
+  reconcileLiveBo5Session,
+  saveLiveBo5Session,
+  selectLiveBo5Game,
+  shouldIgnoreUndoShortcut,
+  updateLiveBo5GameBoard,
+  type DraftUndoSnapshot,
+  type LiveBo5Session,
+  type UndoShortcutEventLike,
+} from "./live-session";
