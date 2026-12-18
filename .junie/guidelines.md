@@ -25,3 +25,16 @@
 - Repeat-pick concentration is descriptive: a repeat means the same team player used that champion in an earlier chronologically ordered GRID game. Report G1–2 and G3–5 pick denominators and repeat counts; never label this causal behavior or use “tilt.”
 - Game `k+1` pool previews burn prior series picks plus both teams’ current picks; current bans reset. Counts cover only up to the 10 most-played champions retained per player; `p1BlindGames > 0` marks historical first-pick use, not a safety guarantee. Label missing player history unknown and show no projection after Game 5.
 - Branch B previews are derived overlays on the active team's own empty Phase-2 ban slots only. Never write preview targets to the enemy side or saved board state; exit must reveal the latest real board, including edits made while previewing.
+
+## Verified v2 Invariants (Sprint 1 & 2)
+
+- Champion catalog: `src/data/grid-aggregates.json` carries all `173` Data Dragon `16.24.1` champions with `idx` equal to array position and below `192`, so every champion fits the Fearless mask. Champions with `0` picked games stay selectable and carry a neutral prior.
+- First pick is decoupled from map side. Every board and showcase game stores `firstPickSide` (`blue` or `red`); `getDraftSchedule` and `getNextDraftTurn` derive the 20-step order from it. Never assume Blue acts first: all four games of flagship series `3000378` are Red-first.
+- `Preview Bans` writes preview targets only into the acting team's own empty Phase-2 ban slots, never the enemy's ban row, and the solver gives no ban advice once that team's bans are spent.
+- B1–B3 flex picks may stay unassigned (`role: null`). `resolveFlexTeamSlots` resolves them with a bipartite role match inside the `<20ms` budget.
+- GRID upload streams multi-game `.jsonl` chunk by chunk up to a `250 MB` ceiling (`MAX_STREAM_UPLOAD_BYTES`), keeps real team names, sides, and outcomes, and fails closed on malformed lines, unknown champions, Fearless reuse, and oversize files.
+- A Live Bo5 persists in `localStorage` across refresh and game switching. Corrupted saved state is discarded on load (fail closed); it must never crash the board or surface `NaN`. Scrim-Hot overrides are role-scoped, case-insensitive, and reject non-finite deltas.
+- Print Module 6 open-slot reminders exclude burned, banned, and already-picked champions.
+- Local Bridge CORS is a strict origin allowlist in `scripts/live-bridge-cors.mjs` (the two Vercel app origins plus `localhost:3000` / `127.0.0.1:3000`). Any other web origin gets `403`; never return `Access-Control-Allow-Origin: *`.
+- The draft estimate is labelled `Empirical Draft Edge`. Its chronological receipt trains on `1,285` patch 15.x games and holds out `452` patch 16.x games: Brier `0.248` and log-loss `0.690` for both the draft prior and the side-only baseline, so improvement is `0.000`. Never describe it as calibrated or as predictive lift.
+- 14:00 gold snapshots come from reconciled ticks in `[810, 870]s` (`1,719/1,737` games). Candidate win deltas are not clamped at `±5.5`; an empty or neutral slot contributes exactly zero, and candidate ranking does not depend on which slot has focus.

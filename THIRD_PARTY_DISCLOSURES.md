@@ -5,7 +5,7 @@
 
 ## 2. GRID Esports Match Data
 - **Source:** Official Cloud9 x JetBrains Hackathon GRID LoL dataset (`745` professional series, `2025-01-15` to `2026-10-12`, patches `15.1`–`16.17`).
-- **License & Redistribution Compliance:** Raw GRID `.jsonl.zst` and `.jsonl` event streams are **NOT** included, redistributed, or committed to this repository. Only compiled, non-reversible aggregate statistics (`src/data/grid-aggregates.json`, `<1.5 MB`) are bundled for deterministic client-side draft evaluation.
+- **License & Redistribution Compliance:** Raw GRID `.jsonl.zst` and `.jsonl` event streams are **NOT** included, redistributed, or committed to this repository. Only compiled, non-reversible aggregate statistics (`src/data/grid-aggregates.json`, `547,388` bytes, strictly `< 1.0 MB`) are bundled for deterministic client-side draft evaluation.
 - **Attribution:** Every win rate, sample count (`n`), objective clock, and scouting tendency shown in the app is an aggregate derived from GRID esports data supplied for this hackathon.
 
 ## 3. Riot Games IP Notice & Data Dragon Assets
@@ -25,5 +25,5 @@
 - `esbuild` (installed transitively with `vitest`; used only by `scripts/bench.mjs`)
 
 ## 5. AI Tooling Disclosure
-- AI coding assistance was used throughout (architecture, compiler, solver, UI, and automated tests): **JetBrains Junie CLI** (upgraded from Lite to AI Ultimate; Claude Fable 5.2, High Eco) alongside **Google Antigravity** (first full-stack build pass and multi-viewport browser QA). See `AI_SHOWCASE.md`.
+- AI coding assistance was used throughout (architecture, compiler, solver, UI, and automated tests): **JetBrains Junie CLI** (upgraded from Lite to AI Ultimate; Claude Fable 5.2, High Eco, which hands routine worker calls to GPT-6 Luna) alongside **Google Antigravity** (first full-stack build pass and multi-viewport browser QA). See `AI_SHOWCASE.md`.
 - Demo walkthrough video narration is synthetic speech generated with the open-weight `Kokoro-82M` text-to-speech model (Apache-2.0); it is not a human voice. Also disclosed in `AI_SHOWCASE.md`.
