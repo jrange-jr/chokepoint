@@ -1,5 +1,5 @@
-import type { TeamSide } from "@/engine/grid-invariants";
-import { detectOffRolePick } from "@/engine/solver";
+import type { TeamRole, TeamSide } from "@/engine/grid-invariants";
+import { detectOffRolePick, getChampionRoleDistribution } from "@/engine/solver";
 import type { ChampionAggregate, DraftSlotAssignment, PinchAlert, TeamPlayerProfile } from "@/engine/types";
 import { ChampionAvatar } from "./ChampionAvatar";
 import { RoleSigil } from "./RoleSigil";
@@ -17,6 +17,8 @@ interface TeamDraftColumnProps {
   onSelectSlot: (side: TeamSide, kind: "pick" | "ban", slotIndex: number) => void;
   onClearSlot: (side: TeamSide, kind: "pick" | "ban", slotIndex: number) => void;
   onMoveOffRole: (side: TeamSide, fromSlotIndex: number) => void;
+  onAssignOrSwapRole?: (side: TeamSide, fromSlotIndex: number, targetRole: TeamRole) => void;
+  onHoldFlex?: (side: TeamSide, slotIndex: number) => void;
   onOpenPoolsDrawer?: () => void;
 }
 
@@ -33,11 +35,13 @@ export function TeamDraftColumn({
   onSelectSlot,
   onClearSlot,
   onMoveOffRole,
+  onAssignOrSwapRole,
+  onHoldFlex,
   onOpenPoolsDrawer,
 }: TeamDraftColumnProps) {
   const isBlue = side === "B";
   const accentText = isBlue ? "text-[#388BFD]" : "text-[#E84057]";
-  const accentBorder = isBlue ? "border-[#388BFD]/40" : "border-[#E84057]/40";
+  const hoverPickBorder = isBlue ? "hover:border-[#388BFD]/50" : "hover:border-[#E84057]/50";
   const prefix = isBlue ? "B" : "R";
 
   return (
@@ -95,7 +99,7 @@ export function TeamDraftColumn({
                       ? "border-[#C8AA6E] bg-[#C8AA6E]/15 text-[#C8AA6E]"
                       : ban
                       ? "border-[#262C36] bg-[#0F1217] text-[#9AA4B2] hover:border-[#E84057]/50"
-                      : "border-dashed border-[#262C36] bg-[#0F1217]/50 text-[#4B5563]"
+                      : "border-dashed border-[#262C36] bg-[#0F1217]/50 text-[#9AA4B2] hover:border-[#4B5563]"
                   }`}
                 >
                   {ban ? (
@@ -108,12 +112,12 @@ export function TeamDraftColumn({
                           e.stopPropagation();
                           onClearSlot(side, "ban", idx);
                         }}
-                        className="absolute -right-1 -top-1 z-10 flex h-4 w-4 items-center justify-center rounded-full border border-[#262C36] bg-[#171B22] text-[10px] leading-none text-[#9AA4B2] hover:border-[#E84057] hover:bg-[#E84057]/20 hover:text-[#ECEFF4]"
+                        className="absolute -right-1 -top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-[#262C36] bg-[#171B22] text-[10px] leading-none text-[#ECEFF4] hover:border-[#E84057] hover:bg-[#E84057]/25"
                       >
                         ✕
                       </button>
                       <ChampionAvatar name={ban} size="sm" banned />
-                      <span className="w-full truncate text-[9px] font-medium leading-none line-through decoration-[#E84057]/70">
+                      <span className="w-full truncate text-[10px] font-medium leading-none line-through decoration-[#E84057]/70">
                         {ban}
                       </span>
                     </>
@@ -146,6 +150,11 @@ export function TeamDraftColumn({
               ? pinchAlerts.find((p) => p.role === slot.role || p.slotIndex === idx)
               : undefined;
             const offRole = detectOffRolePick(slot, picks, champInfo);
+            const flexDist =
+              slot.champ && champInfo && (slot.role === null || champInfo.flexRoles.length > 1)
+                ? getChampionRoleDistribution(champInfo)
+                : [];
+            const isUnassignedFlex = Boolean(slot.champ) && slot.role === null;
 
             return (
               <div
@@ -163,12 +172,14 @@ export function TeamDraftColumn({
                 className={`group flex cursor-pointer items-center justify-between rounded-md border px-2.5 py-1.5 transition-colors ${
                   isActive
                     ? "border-[#C8AA6E] bg-[#C8AA6E]/10"
+                    : isUnassignedFlex
+                    ? "border-[#388BFD]/60 bg-[#388BFD]/5"
                     : offRole
                     ? "border-[#F59E0B]/55 bg-[#F59E0B]/5"
                     : pinch
                     ? "border-[#C8AA6E]/70 bg-[#C8AA6E]/5"
                     : slot.champ
-                    ? `border-[#262C36] bg-[#0F1217] hover:${accentBorder}`
+                    ? `border-[#262C36] bg-[#0F1217] ${hoverPickBorder}`
                     : "border-dashed border-[#262C36] bg-[#0F1217]/50 hover:border-[#4B5563]"
                 }`}
               >
@@ -196,10 +207,10 @@ export function TeamDraftColumn({
                     <div className="flex items-center gap-1.5">
                       <span className="text-[10px] font-semibold text-[#9AA4B2]">
                         {prefix}
-                        {idx + 1} · {slot.role ?? "FLEX"}
+                        {idx + 1} · {slot.role ?? "FLEX (Unassigned)"}
                       </span>
                       {slot.flex ? (
-                        <span className="rounded bg-[#388BFD]/15 px-1 py-0.5 text-[9px] font-semibold text-[#388BFD]">
+                        <span className="rounded bg-[#388BFD]/15 px-1 py-0.5 text-[10px] font-semibold text-[#388BFD]">
                           FLEX
                         </span>
                       ) : null}
@@ -213,13 +224,38 @@ export function TeamDraftColumn({
                       {slot.champ || (isActive ? "Active Pick Slot" : "Open Slot")}
                     </div>
                     <div className="text-[11px] leading-tight text-[#9AA4B2]">
-                      {champInfo
-                        ? `${champInfo.subtitle} · Global GRID ${champInfo.wins}W-${Math.max(0, champInfo.games - champInfo.wins)}L (n=${champInfo.games}) · ${playerRecord ? `${slot.playerName} ${playerRecord.wins}W-${Math.max(0, playerRecord.games - playerRecord.wins)}L (n=${playerRecord.games})` : "no player sample"}`
+                      {isUnassignedFlex && flexDist.length > 0
+                        ? `GRID Flex Split: ${flexDist.map((d) => `${d.sharePct}% ${d.role}`).join(" · ")}`
+                        : champInfo
+                        ? champInfo.games > 0
+                          ? `${champInfo.subtitle} · Global GRID ${champInfo.wins}W-${Math.max(0, champInfo.games - champInfo.wins)}L (n=${champInfo.games}) · ${champInfo.avgGD14 >= 0 ? "+" : ""}${champInfo.avgGD14}g GD@14${playerRecord ? ` · ${slot.playerName} ${playerRecord.wins}W-${Math.max(0, playerRecord.games - playerRecord.wins)}L` : ""}`
+                          : `${champInfo.subtitle} · n=0 · No GRID pro games (neutral prior)`
                         : pinch
-                        ? `Enemy ${slot.role} exposed in Phase 2`
+                        ? `Enemy ${slot.role} exposed`
                         : "Click to target or assign"}
                     </div>
-                    {offRole ? (
+                    {isUnassignedFlex && flexDist.length > 0 && onAssignOrSwapRole ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {flexDist.map((d) => {
+                          const occupied = picks.some(
+                            (p, pIdx) => pIdx !== idx && p.role === d.role && Boolean(p.champ)
+                          );
+                          return (
+                            <button
+                              key={d.role}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAssignOrSwapRole(side, idx, d.role);
+                              }}
+                              className="min-h-[28px] rounded border border-[#388BFD]/45 bg-[#388BFD]/15 px-2 py-0.5 text-[10px] font-semibold text-[#ECEFF4] hover:bg-[#388BFD]/30"
+                            >
+                              {occupied ? `Swap ↔ ${d.role}` : `Move → ${d.role}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : offRole ? (
                       <div className="mt-1 flex flex-wrap items-center gap-1">
                         <span className="inline-flex flex-wrap items-center gap-1.5 rounded border border-[#F59E0B]/45 bg-[#F59E0B]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#F59E0B]">
                           <span>{offRole.label}</span>
@@ -230,12 +266,64 @@ export function TeamDraftColumn({
                                 e.stopPropagation();
                                 onMoveOffRole(side, idx);
                               }}
-                              className="rounded bg-[#F59E0B]/25 px-1.5 py-0.5 text-[10px] font-bold text-[#FEF3C7] hover:bg-[#F59E0B]/40"
+                              className="min-h-[28px] rounded bg-[#F59E0B]/25 px-2 py-0.5 text-[10px] font-bold text-[#FEF3C7] hover:bg-[#F59E0B]/40"
                             >
                               Move → {offRole.primaryRole}
                             </button>
+                          ) : offRole.swapTargetSlotIndex !== null &&
+                            offRole.swapTargetSlotIndex !== undefined &&
+                            onAssignOrSwapRole ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAssignOrSwapRole(side, idx, offRole.primaryRole);
+                              }}
+                              className="min-h-[28px] rounded bg-[#F59E0B]/25 px-2 py-0.5 text-[10px] font-bold text-[#FEF3C7] hover:bg-[#F59E0B]/40"
+                            >
+                              Swap ↔ {offRole.primaryRole}
+                            </button>
                           ) : null}
                         </span>
+                      </div>
+                    ) : slot.champ &&
+                      champInfo &&
+                      champInfo.flexRoles.length > 1 &&
+                      onAssignOrSwapRole ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {idx < 3 && onHoldFlex ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onHoldFlex(side, idx);
+                            }}
+                            title="Hold this Phase-1 flex pick unassigned so the solver evaluates multi-role ambiguity"
+                            className="min-h-[26px] rounded border border-[#388BFD]/40 bg-[#388BFD]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#388BFD] hover:bg-[#388BFD]/20"
+                          >
+                            Hold FLEX
+                          </button>
+                        ) : null}
+                        {champInfo.flexRoles
+                          .filter((r) => r !== slot.role)
+                          .map((r) => {
+                            const occupied = picks.some(
+                              (p, pIdx) => pIdx !== idx && p.role === r && Boolean(p.champ)
+                            );
+                            return (
+                              <button
+                                key={r}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAssignOrSwapRole(side, idx, r);
+                                }}
+                                className="min-h-[26px] rounded border border-[#262C36] bg-[#171B22] px-1.5 py-0.5 text-[10px] font-medium text-[#9AA4B2] hover:border-[#388BFD]/50 hover:text-[#ECEFF4]"
+                              >
+                                {occupied ? `Swap ↔ ${r}` : `Move → ${r}`}
+                              </button>
+                            );
+                          })}
                       </div>
                     ) : null}
                   </div>
@@ -243,7 +331,10 @@ export function TeamDraftColumn({
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   {pinch && !slot.champ ? (
-                    <span className="rounded border border-[#E84057]/50 bg-[#E84057]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#F59E0B]">
+                    <span
+                      title="Open comfort picks left for this player in the 10-champion tracked GRID pool"
+                      className="rounded border border-[#E84057]/50 bg-[#E84057]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#F59E0B]"
+                    >
                       {pinch.label}
                     </span>
                   ) : null}
@@ -255,7 +346,7 @@ export function TeamDraftColumn({
                         e.stopPropagation();
                         onClearSlot(side, "pick", idx);
                       }}
-                      className="rounded px-1.5 py-0.5 text-xs text-[#9AA4B2] opacity-70 hover:bg-[#1F2530] hover:text-[#ECEFF4] hover:opacity-100"
+                      className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded px-1.5 py-0.5 text-xs text-[#9AA4B2] opacity-85 hover:bg-[#1F2530] hover:text-[#ECEFF4] hover:opacity-100"
                     >
                       ✕
                     </button>

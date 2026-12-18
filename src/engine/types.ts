@@ -357,6 +357,12 @@ export interface CandidateRiskBadge {
   label: string;
 }
 
+export interface FlexRoleDistributionItem {
+  role: TeamRole;
+  games: number;
+  sharePct: number;
+}
+
 export interface OffRoleNotice {
   champ: string;
   assignedRole: TeamRole;
@@ -364,6 +370,7 @@ export interface OffRoleNotice {
   primaryRole: TeamRole;
   primarySharePct: number;
   moveTargetSlotIndex: number | null;
+  swapTargetSlotIndex?: number | null;
   label: string;
 }
 

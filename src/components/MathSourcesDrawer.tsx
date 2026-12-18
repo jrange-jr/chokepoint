@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { GridAggregates, SolverResult } from "@/engine/types";
 
 interface MathSourcesDrawerProps {
@@ -28,10 +29,27 @@ export function MathSourcesDrawer({
   solver,
   meta,
 }: MathSourcesDrawerProps) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden" role="dialog" aria-label="Math, Receipts, and Scientific Sources">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Math, Receipts, and Scientific Sources"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="flex h-full w-full max-w-2xl flex-col border-l border-[#262C36] bg-[#12161D] p-5 overflow-y-auto">
         <div className="flex items-center justify-between border-b border-[#262C36] pb-3">
           <div>
@@ -55,8 +73,11 @@ export function MathSourcesDrawer({
             <div className="text-[10px] text-[#9AA4B2]">Solver Latency</div>
             <div className="mt-0.5 text-base font-bold text-[#388BFD]">{solver.elapsedMs.toFixed(2)} ms</div>
           </div>
-          <div className="rounded border border-[#262C36] bg-[#171B22] p-2.5">
-            <div className="text-[10px] text-[#9AA4B2]">Nodes / TT Hits</div>
+          <div
+            className="rounded border border-[#262C36] bg-[#171B22] p-2.5"
+            title="Search positions evaluated and Transposition Table cache hits reused during lookahead"
+          >
+            <div className="text-[10px] text-[#9AA4B2]">Nodes / TT Cache Hits</div>
             <div className="mt-0.5 text-base font-bold text-[#ECEFF4]">
               {solver.nodesVisited} / {solver.ttHits}
             </div>
@@ -64,6 +85,7 @@ export function MathSourcesDrawer({
           <div className="rounded border border-[#262C36] bg-[#171B22] p-2.5">
             <div className="text-[10px] text-[#9AA4B2]">GRID Corpus</div>
             <div className="mt-0.5 text-base font-bold text-[#ECEFF4]">{meta.seriesCount} series</div>
+            <div className="text-[10px] text-[#9AA4B2]">{meta.dateRange}</div>
           </div>
           <div className="rounded border border-[#262C36] bg-[#171B22] p-2.5">
             <div className="text-[10px] text-[#9AA4B2]">Cloud Compute Cost</div>
@@ -78,7 +100,10 @@ export function MathSourcesDrawer({
             <strong>192-bit Availability Bitmask:</strong> <code>Uint32Array(6)</code> enforces Hard Fearless asymmetry (prior picks permanently cleared across G1–G5; bans reset per game). Tactical lookahead runs <code>H = 4</code> with beam width <code>b &lt;= 7</code> and Zobrist set-symmetry caching.
           </p>
           <p className="text-[#9AA4B2] leading-relaxed">
-            <strong>Safe Floor vs. Punish Ceiling:</strong> Safe Floor uses Alpha-Beta Minimax assuming optimal opponent counters; Punish Ceiling uses GRID-Dirichlet Expectimax weighted by real opponent habits. Rates apply Empirical Bayes shrinkage (<code>kappa = 16</code> on champion priors; <code>kappa = 8..12</code> on conditional pairs) plus a 5-axis structural archetype rollout for unseen Game 4–5 pairs.
+            <strong>Corpus Window &amp; Patch Split:</strong> {meta.dateRange} (patches {meta.patchRange}): {meta.patchGames?.["15.x"] ?? 1285} patch 15.x games ({Math.round((meta.patch15Share ?? 0.74) * 100)}%, weight {meta.patchRecencyWeights?.["15.x"] ?? 0.5}) and {meta.patchGames?.["16.x"] ?? 452} patch 16.x games ({Math.round((meta.patch16Share ?? 0.26) * 100)}%, weight {meta.patchRecencyWeights?.["16.x"] ?? 1.0}); 173 Data Dragon 16.24.1 champions (including 17 unseen <code>n=0</code> champions on a neutral 50% prior); {meta.goldAt14SnapshotGames ?? 1719}/{meta.gamesCount} 14:00 gold snapshots.
+          </p>
+          <p className="text-[#9AA4B2] leading-relaxed">
+            <strong>Safe Floor vs. Punish Ceiling:</strong> Safe Floor uses Alpha-Beta Minimax assuming optimal opponent counters; Punish Ceiling uses Expectimax weighted by global champion game volume (plus opponent comfort counts in the 10-champion tracked pool). Rates apply Empirical Bayes shrinkage (<code>kappa = 16</code> on champion priors; <code>kappa = 8..12</code> on conditional pairs) plus a bounded 5-axis archetype balance term.
           </p>
           <p className="text-[#9AA4B2] leading-relaxed">
             <strong>Phase-2 Ban Risk &amp; Steal Risk:</strong> Computed from exact 20-step pick/ban ordering across all {meta.gamesCount} GRID games (<code>bannedInPhase2 / openAtPhase2</code> with Empirical Bayes shrinkage <code>kappa = 10</code>, blended with opponent Phase-2 ban history in Phase 1; strictly suppressed after Ban #10 in Phase 2).
@@ -107,6 +132,9 @@ export function MathSourcesDrawer({
           </p>
           <p className="text-[#9AA4B2]">
             <strong>Stage 3 — Prospective Stage Win-Rate Trials (Not Yet Proven):</strong> Historical GRID stats are observational; no causal claim of official match win-rate uplift is made.
+          </p>
+          <p className="text-[#9AA4B2]">
+            <strong>Operational Limitations:</strong> Wednesday patch-day meta lag until new GRID series are compiled; private scrims remain local unless uploaded; human execution and unplayed pocket picks (<code>n=0</code>) are outside historical priors; Riot rules ban laptops, tablets, and phones in the stage Match Area during Pick/Ban (print the 1-page Stage Card for stage use).
           </p>
         </div>
 

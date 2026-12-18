@@ -6,6 +6,7 @@ stl-hackathon-2026-grid-starter/
 
 # OS and editor files
 .DS_Store
+*.icloud
 Thumbs.db
 *.swp
 *.swo

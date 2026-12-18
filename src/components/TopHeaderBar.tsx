@@ -157,8 +157,8 @@ export function TopHeaderBar({
       : null;
 
   return (
-    <header className="w-full border-b border-[#262C36] bg-[#12161D] px-3 2xl:px-4 py-2 print:hidden">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-1.5 2xl:gap-2">
+    <header className="w-full border-b border-[#262C36] bg-[#12161D] px-2.5 2xl:px-4 py-2 print:hidden">
+      <div className="mx-auto flex max-w-[1600px] flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 2xl:gap-2">
         {/* Brand + Series Selector + Live Match + Game Pills */}
         <div className="flex flex-wrap items-center gap-1.5 2xl:gap-2">
           <div className="flex items-center gap-1.5">
@@ -173,7 +173,7 @@ export function TopHeaderBar({
                 JR // CHOKEPOINT
               </span>
               <span className="hidden sm:block text-[10px] text-[#9AA4B2]">
-                Hard Fearless Draft &amp; Macro Desk
+                Hard Fearless · 745 GRID (2025–Oct 2026)
               </span>
             </div>
           </div>
@@ -189,7 +189,7 @@ export function TopHeaderBar({
                 }
                 onSelectSeries(e.target.value);
               }}
-              className="max-w-[195px] 2xl:max-w-[225px] truncate rounded border border-[#262C36] bg-[#171B22] px-1.5 py-1 text-xs font-medium text-[#ECEFF4] focus:border-[#388BFD] focus:outline-none"
+              className="max-w-[148px] 2xl:max-w-[220px] truncate rounded border border-[#262C36] bg-[#171B22] px-1.5 py-1 text-xs font-medium text-[#ECEFF4] focus:border-[#388BFD] focus:outline-none"
             >
               {seriesList.map((s) => (
                 <option key={s.seriesId} value={s.seriesId}>
@@ -231,7 +231,7 @@ export function TopHeaderBar({
                       ? "bg-[#C8AA6E]/20 text-[#C8AA6E] border border-[#C8AA6E]/50"
                       : isAvailable
                       ? "text-[#9AA4B2] hover:bg-[#171B22] hover:text-[#ECEFF4]"
-                      : "text-[#4B5563] cursor-not-allowed"
+                      : "text-[#9AA4B2]/60 cursor-not-allowed"
                   }`}
                 >
                   G{g}
@@ -272,7 +272,7 @@ export function TopHeaderBar({
                 className={`ml-0.5 whitespace-nowrap rounded px-1.5 2xl:px-2 py-0.5 text-xs font-semibold transition-colors ${
                   currentGamePickCount > 0
                     ? "bg-[#10B981]/20 text-[#34D399] border border-[#10B981]/45 hover:bg-[#10B981]/30"
-                    : "bg-[#171B22] text-[#4B5563] border border-[#262C36] cursor-not-allowed"
+                    : "bg-[#171B22] text-[#9AA4B2]/60 border border-[#262C36] cursor-not-allowed"
                 }`}
               >
                 Next Game (Burn {currentGamePickCount > 0 ? `${currentGamePickCount} ` : ""}Picks) →
@@ -389,7 +389,7 @@ export function TopHeaderBar({
                       ? "Bridge Offline · Retry"
                       : "Connect Local LoL Bridge"}
                   </button>
-                  <p className="mt-1 text-[10px] text-[#64748B]">
+                  <p className="mt-1 text-[10px] text-[#9AA4B2]">
                     Zero background polling. Run <code>npm run live-bridge</code> locally to stream Riot LCU &amp; <code>127.0.0.1:2999</code>.
                   </p>
                 </div>
@@ -406,7 +406,7 @@ export function TopHeaderBar({
               className={`whitespace-nowrap rounded border px-2 py-1 text-xs font-medium transition-colors ${
                 canUndo
                   ? "border-[#262C36] bg-[#171B22] text-[#ECEFF4] hover:border-[#388BFD]/60"
-                  : "border-[#262C36] bg-[#171B22]/60 text-[#4B5563] cursor-not-allowed"
+                  : "border-[#262C36] bg-[#171B22]/60 text-[#9AA4B2]/60 cursor-not-allowed"
               }`}
             >
               ↺ Undo
@@ -487,12 +487,17 @@ export function TopHeaderBar({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#9AA4B2]">
-            <span className="font-medium text-[#ECEFF4]">GRID Win Model</span>
+            <span
+              className="font-medium text-[#ECEFF4]"
+              title="Logistic draft estimate from 745 historical GRID pro series (2025–Oct 2026); hold-out check showed no score lift over side-only baseline"
+            >
+              Empirical Draft Edge
+            </span>
             <span>·</span>
             {activeChamp ? (
               <>
-                <span>
-                  After #{activeRank} Call ({activeChamp}):{" "}
+                <span title="Floor = worst-case opponent counter scenario; Ceiling = expected outcome weighted by opponent habits">
+                  Floor–Ceiling (#{activeRank} {activeChamp}):{" "}
                   <strong className="font-semibold text-[#ECEFF4]">
                     {safeFloorPct.toFixed(1)}%–{punishCeilingPct.toFixed(1)}%
                   </strong>

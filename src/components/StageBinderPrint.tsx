@@ -53,6 +53,7 @@ export function StageBinderPrint({
   const [config, setConfig] = useState<StageBinderConfig>(() =>
     createDefaultStageBinderConfig()
   );
+  const [showWinPct, setShowWinPct] = useState(true);
 
   useEffect(() => {
     setConfig(loadStageBinderConfig());
@@ -105,13 +106,22 @@ export function StageBinderPrint({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#262C36] px-5 py-3">
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#C8AA6E]">
-                  Riot-Legal 1-Page LAN Stage Binder · Customizer &amp; Live Preview
+                  1-Page LAN Stage Binder (Paper Stage Notes · Electronics Stay Backstage)
                 </div>
                 <h2 className="text-base font-bold text-[#ECEFF4]">
                   {series.teamsLabel} · Game {board.gameNumber} (Patch {board.patch})
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <label className="flex cursor-pointer items-center gap-1.5 rounded border border-[#262C36] bg-[#171B22] px-2.5 py-1.5 text-xs font-medium text-[#ECEFF4]">
+                  <input
+                    type="checkbox"
+                    checked={showWinPct}
+                    onChange={() => setShowWinPct((v) => !v)}
+                    className="h-3.5 w-3.5 accent-[#388BFD]"
+                  />
+                  <span>Show Edge %</span>
+                </label>
                 <button
                   type="button"
                   onClick={handleResetDefault}
@@ -184,7 +194,7 @@ export function StageBinderPrint({
             {/* Crisp White 1-Page Paper Live Preview */}
             <div className="flex-1 overflow-y-auto bg-[#0B0E13] p-4">
               <div className="mx-auto max-w-3xl rounded border border-slate-300 bg-white p-5 text-slate-900 shadow-lg">
-                <BinderHeader board={board} series={series} solver={solver} />
+                <BinderHeader board={board} series={series} solver={solver} showWinPct={showWinPct} />
                 <BinderSheetContent
                   config={config}
                   board={board}
@@ -204,7 +214,7 @@ export function StageBinderPrint({
 
       {/* Dedicated @media print Single-Page Sheet (Only this renders on paper / PDF) */}
       <div className="hidden print:block bg-white text-black p-1">
-        <BinderHeader board={board} series={series} solver={solver} />
+        <BinderHeader board={board} series={series} solver={solver} showWinPct={showWinPct} />
         <BinderSheetContent
           config={config}
           board={board}
@@ -225,10 +235,12 @@ function BinderHeader({
   board,
   series,
   solver,
+  showWinPct,
 }: {
   board: DraftBoardState;
   series: ShowcaseSeries;
   solver: SolverResult;
+  showWinPct: boolean;
 }) {
   const coachedTeamName = board.c9Side === "B" ? board.blueTeamName : board.redTeamName;
   const coachedTeamShort = coachedTeamName.includes("Cloud9") ? "C9" : coachedTeamName;
@@ -236,7 +248,7 @@ function BinderHeader({
     <div className="mb-2.5 flex items-center justify-between border-b-2 border-slate-900 pb-2 print:mb-1.5 print:pb-1">
       <div>
         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
-          JR // CHOKEPOINT · RIOT-LEGAL 1-PAGE LAN STAGE BINDER
+          JR // CHOKEPOINT · 1-PAGE LAN STAGE BINDER (PAPER NOTES · ELECTRONICS STAY BACKSTAGE)
         </div>
         <h1 className="text-sm font-bold text-slate-950">
           {series.teamsLabel} — Game {board.gameNumber} (Patch {board.patch})
@@ -244,11 +256,12 @@ function BinderHeader({
       </div>
       <div className="text-right text-[11px] text-slate-800">
         <div className="font-semibold">
-          {coachedTeamShort} ({board.c9Side === "B" ? "Blue" : "Red"}): {solver.liveWinProb.c9WinPct.toFixed(1)}% ·{" "}
+          {coachedTeamShort} ({board.c9Side === "B" ? "Blue" : "Red"})
+          {showWinPct ? `: ${solver.liveWinProb.c9WinPct.toFixed(1)}%` : ""} ·{" "}
           {board.burnedChamps.length} Burned
         </div>
         <div className="text-[10px] text-slate-600">
-          {series.event} ({series.stage}) · 745 GRID Pro Series
+          {series.event} ({series.stage}) · GRID Data: 2025-01-15..2026-10-12
         </div>
       </div>
     </div>
@@ -335,7 +348,7 @@ function BinderSheetContent({
                       B{idx + 1} {s.role ?? "FLEX"}
                       {s.playerName ? ` · ${s.playerName}` : ""}
                     </span>
-                    <span className={s.champ ? "font-semibold text-slate-950" : "italic text-slate-400"}>
+                    <span className={s.champ ? "font-semibold text-slate-950" : "italic text-slate-600"}>
                       {s.champ ?? "OPEN"}
                     </span>
                   </div>
@@ -358,7 +371,7 @@ function BinderSheetContent({
                       R{idx + 1} {s.role ?? "FLEX"}
                       {s.playerName ? ` · ${s.playerName}` : ""}
                     </span>
-                    <span className={s.champ ? "font-semibold text-slate-950" : "italic text-slate-400"}>
+                    <span className={s.champ ? "font-semibold text-slate-950" : "italic text-slate-600"}>
                       {s.champ ?? "OPEN"}
                     </span>
                   </div>
@@ -558,12 +571,20 @@ function BinderSheetContent({
       {config.burnedLedger ? (
         <div className="break-inside-avoid rounded border border-slate-300 p-2.5 print:p-2">
           <div className="mb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">
-            Hard Fearless Burned Ledger ({board.burnedChamps.length} Locked Out from Games 1–
-            {Math.max(1, board.gameNumber - 1)} · Bans Reset Each Game)
+            Hard Fearless Burned Ledger ({board.burnedChamps.length} Locked Out from{" "}
+            {board.gameNumber <= 2 ? "Game 1" : `Games 1–${board.gameNumber - 1}`} · Bans Reset Each Game)
           </div>
           <div className="text-slate-800">
             {board.burnedChamps.length > 0
-              ? board.burnedChamps.join(" · ")
+              ? (["TOP", "JGL", "MID", "BOT", "SUP"] as const)
+                  .map((role) => {
+                    const list = board.burnedChamps.filter(
+                      (ch) => (champMap.get(ch)?.primaryRole ?? "MID") === role
+                    );
+                    return list.length > 0 ? `${role}: ${list.join(", ")}` : null;
+                  })
+                  .filter(Boolean)
+                  .join(" · ")
               : "None — Game 1 opening draft (0 champions burned)."}
           </div>
         </div>

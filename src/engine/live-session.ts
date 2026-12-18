@@ -1,4 +1,11 @@
-import { getNextDraftTurn, type FirstPickSide, type TeamRole, type TeamSide } from "./grid-invariants";
+import {
+  getDraftSchedule,
+  getNextDraftTurn,
+  type FirstPickSide,
+  type NextDraftTurn,
+  type TeamRole,
+  type TeamSide,
+} from "./grid-invariants";
 import {
   advanceLiveMatchToNextGame,
   buildBoardFromSeries,
@@ -7,11 +14,13 @@ import {
   type CreateLiveMatchOptions,
 } from "./presets";
 import type {
+  ChampionAggregate,
   DraftBoardState,
   DraftSlotAssignment,
   GridAggregates,
   ShowcaseGame,
   ShowcaseSeries,
+  TeamPlayerProfile,
 } from "./types";
 
 export const LIVE_BO5_STORAGE_KEY = "chokepoint_live_bo5_v1";
@@ -680,4 +689,139 @@ export function shouldIgnoreUndoShortcut(eventLike: UndoShortcutEventLike): bool
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   if (eventLike.targetIsContentEditable) return true;
   return false;
+}
+
+export function resolveAutoAdvanceTarget(board: DraftBoardState): NextDraftTurn | null {
+  const schedule = getDraftSchedule(board.firstPickSide ?? "blue");
+  const banIdx: Record<TeamSide, number> = { B: 0, R: 0 };
+  const pickOrd: Record<TeamSide, number> = { B: 0, R: 0 };
+  const blueLockedCount = board.bluePicks.filter((s) => Boolean(s.champ)).length;
+  const redLockedCount = board.redPicks.filter((s) => Boolean(s.champ)).length;
+
+  for (let stepIdx = 0; stepIdx < schedule.length; stepIdx += 1) {
+    const slot = schedule[stepIdx];
+    if (slot.kind === "ban") {
+      const idx = banIdx[slot.side]++;
+      const bans = slot.side === "B" ? board.blueBans : board.redBans;
+      if (!bans[idx]) {
+        return { ...slot, step: stepIdx + 1, slotIndex: idx };
+      }
+      continue;
+    }
+
+    const ord = pickOrd[slot.side]++;
+    const lockedCount = slot.side === "B" ? blueLockedCount : redLockedCount;
+    if (lockedCount <= ord) {
+      const picks = slot.side === "B" ? board.bluePicks : board.redPicks;
+      const openSlotIdx =
+        picks[ord] && !picks[ord].champ ? ord : picks.findIndex((p) => !p.champ);
+      return {
+        ...slot,
+        step: stepIdx + 1,
+        slotIndex: openSlotIdx >= 0 ? openSlotIdx : ord,
+      };
+    }
+  }
+  return null;
+}
+
+export interface UnavailablePickerMatch {
+  champion: ChampionAggregate;
+  reason: "BURNED" | "BANNED" | "PICKED";
+}
+
+export function filterPickerChampions(
+  champions: readonly ChampionAggregate[],
+  board: DraftBoardState,
+  roleFilter: "ALL" | TeamRole,
+  searchQuery: string
+): {
+  openMatches: ChampionAggregate[];
+  unavailableMatches: UnavailablePickerMatch[];
+} {
+  const burnedSet = new Set(board.burnedChamps);
+  const bannedSet = new Set([
+    ...board.blueBans.filter((x): x is string => Boolean(x)),
+    ...board.redBans.filter((x): x is string => Boolean(x)),
+  ]);
+  const pickedSet = new Set([
+    ...board.bluePicks.map((p) => p.champ).filter((x): x is string => Boolean(x)),
+    ...board.redPicks.map((p) => p.champ).filter((x): x is string => Boolean(x)),
+  ]);
+
+  const q = searchQuery.trim().toLowerCase();
+
+  if (!q) {
+    const openMatches = champions.filter((c) => {
+      if (burnedSet.has(c.name) || bannedSet.has(c.name) || pickedSet.has(c.name)) return false;
+      if (roleFilter === "ALL") return true;
+      return c.primaryRole === roleFilter || c.flexRoles.includes(roleFilter);
+    });
+    if (roleFilter !== "ALL") {
+      openMatches.sort((a, b) => {
+        const aPrimary = a.primaryRole === roleFilter ? 0 : 1;
+        const bPrimary = b.primaryRole === roleFilter ? 0 : 1;
+        return aPrimary - bPrimary || a.idx - b.idx;
+      });
+    } else {
+      openMatches.sort((a, b) => a.idx - b.idx);
+    }
+    return { openMatches, unavailableMatches: [] };
+  }
+
+  // When searching, search across ALL 173 champions regardless of the active role filter tab
+  const openMatches: ChampionAggregate[] = [];
+  const unavailableMatches: UnavailablePickerMatch[] = [];
+
+  for (const c of champions) {
+    if (!c.name.toLowerCase().includes(q)) continue;
+    if (burnedSet.has(c.name)) {
+      unavailableMatches.push({ champion: c, reason: "BURNED" });
+    } else if (bannedSet.has(c.name)) {
+      unavailableMatches.push({ champion: c, reason: "BANNED" });
+    } else if (pickedSet.has(c.name)) {
+      unavailableMatches.push({ champion: c, reason: "PICKED" });
+    } else {
+      openMatches.push(c);
+    }
+  }
+
+  openMatches.sort((a, b) => {
+    const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+    const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    if (roleFilter !== "ALL") {
+      const aRole = a.primaryRole === roleFilter ? 0 : a.flexRoles.includes(roleFilter) ? 1 : 2;
+      const bRole = b.primaryRole === roleFilter ? 0 : b.flexRoles.includes(roleFilter) ? 1 : 2;
+      if (aRole !== bRole) return aRole - bRole;
+    }
+    return a.idx - b.idx;
+  });
+
+  unavailableMatches.sort((a, b) => a.champion.idx - b.champion.idx);
+
+  return {
+    openMatches,
+    unavailableMatches: unavailableMatches.slice(0, 8),
+  };
+}
+
+export function filterRosterPlayersByMode(
+  players: readonly TeamPlayerProfile[],
+  mode: "starters" | "all"
+): TeamPlayerProfile[] {
+  if (mode === "all") return [...players];
+  const out: TeamPlayerProfile[] = [];
+  for (const role of ROLES) {
+    const rolePlayers = players.filter((p) => p.role === role);
+    if (rolePlayers.length === 0) continue;
+    const starter =
+      rolePlayers.find((p) => p.isStarter) ??
+      [...rolePlayers].sort(
+        (a, b) =>
+          (b.lastPlayedDate ?? "").localeCompare(a.lastPlayedDate ?? "") || b.games - a.games
+      )[0];
+    if (starter) out.push(starter);
+  }
+  return out;
 }

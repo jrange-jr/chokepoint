@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { simulateNextGamePoolSqueeze } from "@/engine/solver";
 import type { DraftBoardState, GridAggregates, ShowcaseSeries, TeamAggregate } from "@/engine/types";
 import { ChampionAvatar } from "./ChampionAvatar";
@@ -25,14 +25,34 @@ export function BurnedLedgerDrawer({
   champions,
 }: BurnedLedgerDrawerProps) {
   const [poolPreviewOpen, setPoolPreviewOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const priorGames = series.games.filter((g) => g.seq < gameNumber);
   const currentGame = series.games[gameNumber - 1];
   const nextGamePool = simulateNextGamePoolSqueeze(board, opponentTeam, champions);
+  const burnedRangeLabel =
+    gameNumber <= 2 ? "Game 1" : `Games 1–${gameNumber - 1}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden" role="dialog" aria-label="G1-G5 Hard Fearless Burned Ledger">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="G1-G5 Hard Fearless Burned Ledger"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="flex h-full w-full max-w-xl flex-col border-l border-[#262C36] bg-[#12161D] p-5 overflow-y-auto">
         <div className="flex items-center justify-between border-b border-[#262C36] pb-3">
           <div>
@@ -53,7 +73,7 @@ export function BurnedLedgerDrawer({
         </div>
 
         <p className="mt-3 text-xs text-[#9AA4B2]">
-          Every champion picked in Games 1–{Math.max(1, gameNumber - 1)} is permanently burned for the remainder of the series. Bans reset each game.
+          Every champion picked in {burnedRangeLabel} is permanently burned for the remainder of the series. Bans reset each game.
         </p>
 
         {/* Prior Burned Picks by Game */}
@@ -164,7 +184,7 @@ export function BurnedLedgerDrawer({
           </div>
           {currentGame ? (
             <div className="mt-2 text-[11px] text-[#9AA4B2]">
-              Active Game {currentGame.seq} has {currentGame.priorBurned.length} burned champions excluded from the 192-bit solver bitmask.
+              Active Game {currentGame.seq} has {currentGame.priorBurned.length} burned champions excluded from the Hard Fearless solver pool.
             </div>
           ) : null}
         </div>
@@ -172,7 +192,7 @@ export function BurnedLedgerDrawer({
         <section className="mt-4 rounded border border-[#262C36] bg-[#171B22] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold uppercase tracking-wider text-[#C8AA6E]">
-              Game k+1 Pool-Trap Preview
+              {gameNumber >= 5 ? "Final Game 5 — Series Cap Reached" : "Next-Game Pool-Trap Preview"}
             </div>
             <button
               type="button"

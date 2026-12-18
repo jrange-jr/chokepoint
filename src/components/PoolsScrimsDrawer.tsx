@@ -1,8 +1,11 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { validateAndParseGridUpload, validateAndParseGridUploadStream } from "@/engine/grid-upload";
 import type { TeamRole } from "@/engine/grid-invariants";
+import { filterRosterPlayersByMode } from "@/engine/live-session";
+import { measureEffectiveOverrideShiftPct } from "@/engine/solver";
 import type {
   ChampionAggregate,
+  DraftBoardState,
   GridAggregates,
   ScrimOverride,
   ShowcaseGame,
@@ -14,6 +17,8 @@ import { ChampionAvatar, ItemIcon } from "./ChampionAvatar";
 interface PoolsScrimsDrawerProps {
   open: boolean;
   onClose: () => void;
+  board: DraftBoardState;
+  data: GridAggregates;
   c9Team: TeamAggregate | undefined;
   oppTeam: TeamAggregate | undefined;
   champMap: Map<string, ChampionAggregate>;
@@ -28,6 +33,8 @@ interface PoolsScrimsDrawerProps {
 export function PoolsScrimsDrawer({
   open,
   onClose,
+  board,
+  data,
   c9Team,
   oppTeam,
   champMap,
@@ -46,6 +53,16 @@ export function PoolsScrimsDrawer({
   const [uploadReport, setUploadReport] = useState<UploadValidationResult | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [rosterMode, setRosterMode] = useState<"starters" | "all">("starters");
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -139,7 +156,15 @@ export function PoolsScrimsDrawer({
       : pressureTendencies!.seriesComfort.repeatRateChange;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden" role="dialog" aria-label="Pools, Scouting, Scrims, and Local GRID Import">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/60 print:hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pools, Scouting, Scrims, and Local GRID Import"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="flex h-full w-full max-w-3xl flex-col border-l border-[#262C36] bg-[#12161D] p-5 overflow-y-auto">
         <div className="flex items-center justify-between border-b border-[#262C36] pb-3">
           <div>
@@ -258,12 +283,12 @@ export function PoolsScrimsDrawer({
                 </div>
                 <p className="mt-1 text-[11px] leading-snug text-[#ECEFF4]">
                   {pressureTendencies.goldDeficit14.trailing.games > 0
-                    ? `${(pressureTendencies.goldDeficit14.trailing.winRate! * 100).toFixed(1)}% WR when trailing by >1,500g of team gold at 14:00 (n=${pressureTendencies.goldDeficit14.trailing.games})`
-                    : `No exact 14:00 trailing samples (n=${pressureTendencies.goldDeficit14.trailing.games})`}
+                    ? `${(pressureTendencies.goldDeficit14.trailing.winRate! * 100).toFixed(1)}% WR when trailing by >1,500g of team gold at 14:00 (n=${pressureTendencies.goldDeficit14.trailing.games}${pressureTendencies.goldDeficit14.trailing.games < 8 ? " · Low sample" : ""})`
+                    : `No 14:00 trailing samples (n=${pressureTendencies.goldDeficit14.trailing.games})`}
                   {" · "}
                   {pressureTendencies.goldDeficit14.ahead.games > 0
-                    ? `${(pressureTendencies.goldDeficit14.ahead.winRate! * 100).toFixed(1)}% WR when ahead by >1,500g of team gold at 14:00 (n=${pressureTendencies.goldDeficit14.ahead.games})`
-                    : `No exact 14:00 ahead samples (n=${pressureTendencies.goldDeficit14.ahead.games})`}
+                    ? `${(pressureTendencies.goldDeficit14.ahead.winRate! * 100).toFixed(1)}% WR when ahead by >1,500g of team gold at 14:00 (n=${pressureTendencies.goldDeficit14.ahead.games}${pressureTendencies.goldDeficit14.ahead.games < 8 ? " · Low sample" : ""})`
+                    : `No 14:00 ahead samples (n=${pressureTendencies.goldDeficit14.ahead.games})`}
                 </p>
                 <div className="mt-2 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-2">
                   {(["g12", "g35"] as const).map((bucket) => {
@@ -287,7 +312,7 @@ export function PoolsScrimsDrawer({
                     : `${repeatRateChange > 0 ? "+" : ""}${(repeatRateChange * 100).toFixed(1)} percentage points`}
                 </p>
                 <p className="mt-1.5 text-[10px] leading-snug text-[#9AA4B2]">
-                  Descriptive GRID history only. Gold uses `team.money` at exactly 14:00, reconciled to all five `players[].money` values; repeat picks mean that player used the champion in an earlier recorded game.
+                  Descriptive GRID history only. Team gold at 14:00 is reconciled against all five player net-worth totals; repeat picks mean that player used the champion in an earlier recorded game.
                 </p>
               </section>
             ) : null}
@@ -312,35 +337,55 @@ export function PoolsScrimsDrawer({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {scrimOverrides.map((override) => (
-              <div
-                key={`${override.champ}|${override.role ?? "ALL"}`}
-                className="flex items-center gap-2 rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] text-[#ECEFF4]"
-              >
-                <span>
-                  {override.champ} · {override.role ?? "ALL ROLES"} · {override.mode === "NERF" ? "−" : "+"}
-                  {Math.abs(override.deltaPct)} target pp
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${override.champ} ${override.role ?? "all roles"} override`}
-                  onClick={() =>
-                    onChangeOverrides(
-                      scrimOverrides.filter(
-                        (candidate) =>
-                          candidate.champ !== override.champ || candidate.role !== override.role
-                      )
-                    )
-                  }
-                  className="font-bold text-[#E84057] hover:text-white"
+            {scrimOverrides.map((override) => {
+              const effectiveShift = measureEffectiveOverrideShiftPct(
+                board,
+                data,
+                scrimOverrides,
+                override
+              );
+              return (
+                <div
+                  key={`${override.champ}|${override.role ?? "ALL"}`}
+                  className="flex items-center gap-2 rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-[11px] text-[#ECEFF4]"
                 >
-                  ×
-                </button>
-              </div>
-            ))}
+                  <span>
+                    {override.champ} · {override.role ?? "ALL ROLES"} · {override.mode === "NERF" ? "−" : "+"}
+                    {Math.abs(override.deltaPct)} target pp{" "}
+                    <span className="text-[#9AA4B2]">
+                      (measured {effectiveShift >= 0 ? "+" : ""}
+                      {effectiveShift.toFixed(2)} pp)
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${override.champ} ${override.role ?? "all roles"} override`}
+                    onClick={() =>
+                      onChangeOverrides(
+                        scrimOverrides.filter(
+                          (candidate) =>
+                            candidate.champ !== override.champ || candidate.role !== override.role
+                        )
+                      )
+                    }
+                    className="min-h-[24px] min-w-[24px] font-bold text-[#E84057] hover:text-white"
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div
+            className="mt-3 flex flex-wrap gap-2"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addCustomOverride();
+              }
+            }}
+          >
             <input
               type="text"
               value={customChamp}
@@ -512,7 +557,30 @@ export function PoolsScrimsDrawer({
             <span className="font-semibold uppercase tracking-wider text-[#ECEFF4]">
               Roster Comfort Pools &amp; Historical Core Items
             </span>
-            <span>Hover any Core Item icon for name &amp; pro game count</span>
+            <div className="flex items-center gap-1 rounded border border-[#262C36] bg-[#0F1217] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setRosterMode("starters")}
+                className={`rounded px-2 py-0.5 font-semibold transition-colors ${
+                  rosterMode === "starters"
+                    ? "bg-[#388BFD]/20 text-[#388BFD]"
+                    : "text-[#9AA4B2] hover:text-[#ECEFF4]"
+                }`}
+              >
+                Active 5 Starters
+              </button>
+              <button
+                type="button"
+                onClick={() => setRosterMode("all")}
+                className={`rounded px-2 py-0.5 font-semibold transition-colors ${
+                  rosterMode === "all"
+                    ? "bg-[#C8AA6E]/20 text-[#C8AA6E]"
+                    : "text-[#9AA4B2] hover:text-[#ECEFF4]"
+                }`}
+              >
+                All Splits
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {[c9Team, oppTeam].map((team, idx) =>
@@ -522,8 +590,8 @@ export function PoolsScrimsDrawer({
                   {team.name} · {team.wins}W-{team.games - team.wins}L
                 </div>
                 <div className="space-y-2">
-                  {team.players.map((p) => (
-                    <div key={p.name} className="rounded border border-[#262C36] bg-[#0F1217] p-2 text-xs">
+                  {filterRosterPlayersByMode(team.players, rosterMode).map((p) => (
+                    <div key={`${p.role}-${p.name}`} className="rounded border border-[#262C36] bg-[#0F1217] p-2 text-xs">
                       <div className="flex items-center justify-between font-semibold text-[#ECEFF4]">
                         <span>
                           {p.role} · {p.name}
@@ -531,6 +599,7 @@ export function PoolsScrimsDrawer({
                         <span className="flex items-center gap-1.5 text-[11px] text-[#9AA4B2]">
                           {typeof p.avgGD14 === "number" ? (
                             <span
+                              title="Average gold difference vs. same-role opponent at 14:00"
                               className={
                                 p.avgGD14 >= 0 ? "text-[#34D399]" : "text-[#F87171]"
                               }
@@ -555,13 +624,16 @@ export function PoolsScrimsDrawer({
                                 <span className="truncate text-[11px] font-medium text-[#ECEFF4]">
                                   {cp.champ}
                                 </span>
-                                <span className="text-[10px] text-[#9AA4B2]">
-                                  ({cp.wins}/{cp.games})
+                                <span
+                                  title="Player's wins and games on this champion in GRID"
+                                  className="text-[10px] text-[#9AA4B2]"
+                                >
+                                  ({cp.wins}W/{cp.games}g)
                                 </span>
                               </div>
                               {coreItems.length > 0 ? (
-                                <div className="flex items-center gap-1 shrink-0" title="Top Historical Core Items">
-                                  <span className="text-[9px] font-medium text-[#64748B] mr-0.5">Core:</span>
+                                <div className="flex items-center gap-1 shrink-0" title="Most-bought historical completed items on this champion">
+                                  <span className="text-[10px] font-medium text-[#9AA4B2] mr-0.5">Core:</span>
                                   {coreItems.slice(0, 3).map((it) => (
                                     <ItemIcon key={it.id} id={it.id} name={it.name} count={it.count} />
                                   ))}

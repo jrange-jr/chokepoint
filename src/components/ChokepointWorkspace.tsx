@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import rawData from "@/data/grid-aggregates.json";
-import type { TeamRole, TeamSide } from "@/engine/grid-invariants";
+import type { FirstPickSide, TeamRole, TeamSide } from "@/engine/grid-invariants";
 import {
   applyBridgeDraftToBoard,
   type BridgeEventPayload,
@@ -12,10 +12,12 @@ import {
   advanceLiveBo5Game,
   clearDraftBoardSlot,
   createLiveBo5Session,
+  filterPickerChampions,
   flipLiveBo5Side,
   loadLiveBo5Session,
   popUndoSnapshot,
   pushUndoSnapshot,
+  resolveAutoAdvanceTarget,
   saveLiveBo5Session,
   selectLiveBo5Game,
   shouldIgnoreUndoShortcut,
@@ -32,6 +34,8 @@ import {
 import { loadScrimOverrides, saveScrimOverrides } from "@/engine/scrim-overrides";
 import {
   applyBranchBBanPreview,
+  assignOrSwapPickRole,
+  holdPickAsUnassignedFlex,
   moveOffRolePickToPrimary,
   runChokepointSolver,
 } from "@/engine/solver";
@@ -93,12 +97,17 @@ export function ChokepointWorkspace() {
   const [pickerSearch, setPickerSearch] = useState("");
   const [pickerRoleFilter, setPickerRoleFilter] = useState<"ALL" | TeamRole>("ALL");
   const [showPicker, setShowPicker] = useState(false);
+  const [autoAdvanceTurn, setAutoAdvanceTurn] = useState(false);
+  const [lockAsFlex, setLockAsFlex] = useState(false);
+  const pickerInputRef = useRef<HTMLInputElement | null>(null);
+  const pickerContainerRef = useRef<HTMLDivElement | null>(null);
 
   // New Live Match / Custom Scrim Modal State
   const [newMatchModalOpen, setNewMatchModalOpen] = useState(false);
   const [newMatchOpponentSelect, setNewMatchOpponentSelect] = useState<string>(CUSTOM_SCRIM_OPPONENT);
   const [newMatchCustomName, setNewMatchCustomName] = useState<string>("");
   const [newMatchSide, setNewMatchSide] = useState<TeamSide>("B");
+  const [newMatchFirstPickSide, setNewMatchFirstPickSide] = useState<FirstPickSide>("blue");
   const [newMatchPatch, setNewMatchPatch] = useState<string>(data.meta.latestPatch ?? "16.17");
 
   const [mounted, setMounted] = useState(false);
@@ -139,6 +148,26 @@ export function ChokepointWorkspace() {
     if (!hydratedRef.current) return;
     saveLiveBo5Session(liveSession, data);
   }, [liveSession]);
+
+  useEffect(() => {
+    if (!showPicker) return undefined;
+    const raf = window.requestAnimationFrame(() => {
+      pickerInputRef.current?.focus();
+      if (window.innerWidth < 1280) {
+        pickerContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [showPicker]);
+
+  useEffect(() => {
+    if (!newMatchModalOpen) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNewMatchModalOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [newMatchModalOpen]);
 
   const champMap = useMemo(() => {
     const m = new Map<string, ChampionAggregate>();
@@ -403,6 +432,7 @@ export function ChokepointWorkspace() {
       {
         opponentName: resolvedOpponent,
         c9Side: newMatchSide,
+        firstPickSide: newMatchFirstPickSide,
         patch: newMatchPatch,
       },
       data
@@ -491,6 +521,7 @@ export function ChokepointWorkspace() {
     }));
     setPickerRoleFilter(slotRole ?? "ALL");
     setPickerSearch("");
+    setLockAsFlex(false);
     setShowPicker(true);
   };
 
@@ -512,6 +543,49 @@ export function ChokepointWorkspace() {
     commitDraftEdit(nextBoard);
   };
 
+  const handleAssignOrSwapRole = (
+    side: TeamSide,
+    fromSlotIndex: number,
+    targetRole: TeamRole
+  ) => {
+    const list = side === "B" ? board.bluePicks : board.redPicks;
+    const teamName = side === "B" ? board.blueTeamName : board.redTeamName;
+    const teamPlayers = data.teams.find((t) => t.name === teamName)?.players ?? [];
+    const nextList = assignOrSwapPickRole(list, fromSlotIndex, targetRole, teamPlayers);
+    const nextBoard: DraftBoardState =
+      side === "B"
+        ? { ...board, bluePicks: nextList, activeTarget: { side, kind: "pick", slotIndex: fromSlotIndex } }
+        : { ...board, redPicks: nextList, activeTarget: { side, kind: "pick", slotIndex: fromSlotIndex } };
+    commitDraftEdit(nextBoard);
+  };
+
+  const handleHoldFlex = (side: TeamSide, slotIndex: number) => {
+    const list = side === "B" ? board.bluePicks : board.redPicks;
+    const champName = list[slotIndex]?.champ;
+    if (!champName) return;
+    const nextList = holdPickAsUnassignedFlex(list, slotIndex, champMap.get(champName));
+    const nextBoard: DraftBoardState =
+      side === "B"
+        ? { ...board, bluePicks: nextList, activeTarget: { side, kind: "pick", slotIndex } }
+        : { ...board, redPicks: nextList, activeTarget: { side, kind: "pick", slotIndex } };
+    commitDraftEdit(nextBoard);
+  };
+
+  const handleApplyBan = (side: TeamSide, slotIndex: number, champName: string) => {
+    const nextBans = [...(side === "B" ? board.blueBans : board.redBans)];
+    nextBans[slotIndex] = champName;
+    const nextBoardBase: DraftBoardState =
+      side === "B" ? { ...board, blueBans: nextBans } : { ...board, redBans: nextBans };
+    const nextTurn = resolveAutoAdvanceTarget(nextBoardBase);
+    const nextBoard: DraftBoardState = nextTurn
+      ? {
+          ...nextBoardBase,
+          activeTarget: { side: nextTurn.side, kind: nextTurn.kind, slotIndex: nextTurn.slotIndex },
+        }
+      : nextBoardBase;
+    commitDraftEdit(nextBoard);
+  };
+
   const assignChampionToTarget = (champName: string, roleOverride?: TeamRole) => {
     const cInfo = champMap.get(champName);
     const { side, kind, slotIndex } = board.activeTarget;
@@ -523,12 +597,15 @@ export function ChokepointWorkspace() {
     } else {
       const list = [...(side === "B" ? board.bluePicks : board.redPicks)];
       const existingRole = list[slotIndex]?.role;
-      const role = roleOverride ?? existingRole ?? cInfo?.primaryRole ?? "MID";
+      const isFlexPick = (cInfo?.flexRoles.length ?? 0) > 1;
+      const shouldHoldFlex = lockAsFlex && slotIndex < 3 && isFlexPick && !roleOverride;
+      const role = shouldHoldFlex ? null : roleOverride ?? existingRole ?? cInfo?.primaryRole ?? "MID";
       list[slotIndex] = {
         ...list[slotIndex],
         champ: champName,
         role,
-        flex: (cInfo?.flexRoles.length ?? 0) > 1,
+        flex: isFlexPick,
+        ...(shouldHoldFlex ? { playerName: undefined } : {}),
       };
       const nextOpen = list.findIndex((s) => !s.champ);
       nextBoard = {
@@ -541,9 +618,30 @@ export function ChokepointWorkspace() {
         },
       };
     }
+
+    if (autoAdvanceTurn) {
+      const nextTurn = resolveAutoAdvanceTarget(nextBoard);
+      if (nextTurn) {
+        nextBoard = {
+          ...nextBoard,
+          activeTarget: { side: nextTurn.side, kind: nextTurn.kind, slotIndex: nextTurn.slotIndex },
+        };
+        const nextRole =
+          nextTurn.kind === "pick"
+            ? (nextTurn.side === "B" ? nextBoard.bluePicks : nextBoard.redPicks)[nextTurn.slotIndex]?.role ?? "ALL"
+            : "ALL";
+        setPickerRoleFilter(nextRole);
+        setPickerSearch("");
+        setLockAsFlex(false);
+        commitDraftEdit(nextBoard);
+        return;
+      }
+    }
+
     commitDraftEdit(nextBoard);
     setShowPicker(false);
     setPickerSearch("");
+    setLockAsFlex(false);
   };
 
   const handleLockCandidate = (cand: SolverCandidate) => {
@@ -638,35 +736,18 @@ export function ChokepointWorkspace() {
 
   const totalOpenCount = allOpenChamps.length;
 
-  const filteredPickerChamps = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    const list = allOpenChamps.filter((c) => {
-      if (
-        pickerRoleFilter !== "ALL" &&
-        c.primaryRole !== pickerRoleFilter &&
-        !c.flexRoles.includes(pickerRoleFilter)
-      ) {
-        return false;
-      }
-      if (q && !c.name.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
+  const pickerFiltered = useMemo(
+    () => filterPickerChampions(data.champions, board, pickerRoleFilter, pickerSearch),
+    [board, pickerRoleFilter, pickerSearch]
+  );
+  const filteredPickerChamps = pickerFiltered.openMatches;
+  const unavailablePickerMatches = pickerFiltered.unavailableMatches;
 
-    if (pickerRoleFilter !== "ALL") {
-      list.sort((a, b) => {
-        const aPrimary = a.primaryRole === pickerRoleFilter ? 0 : 1;
-        const bPrimary = b.primaryRole === pickerRoleFilter ? 0 : 1;
-        if (aPrimary !== bPrimary) return aPrimary - bPrimary;
-        return a.idx - b.idx;
-      });
-    } else {
-      list.sort((a, b) => a.idx - b.idx);
-    }
-
-    return list;
-  }, [allOpenChamps, pickerRoleFilter, pickerSearch]);
+  const isFocusedOnEmptyBan =
+    board.activeTarget.kind === "ban" &&
+    !(board.activeTarget.side === "B" ? board.blueBans : board.redBans)[
+      board.activeTarget.slotIndex
+    ];
 
   const c9TeamProfile = data.teams.find((t) => t.name === c9TeamName);
   const oppTeamProfile = data.teams.find((t) => t.name === oppTeamName);
@@ -773,9 +854,9 @@ export function ChokepointWorkspace() {
 
       {/* Main 3-Column Broadcast War Room (Blocks 2, 4, 3) */}
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-3.5 py-2 print:hidden">
-        <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-12">
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-12 lg:gap-2.5">
           {/* Block 2: Left Blue Side */}
-          <div className="xl:col-span-3">
+          <div className="lg:col-span-3">
             <TeamDraftColumn
               side="B"
               teamName={board.blueTeamName}
@@ -789,12 +870,14 @@ export function ChokepointWorkspace() {
               onSelectSlot={handleSelectSlot}
               onClearSlot={handleClearSlot}
               onMoveOffRole={handleMoveOffRole}
+              onAssignOrSwapRole={handleAssignOrSwapRole}
+              onHoldFlex={handleHoldFlex}
               onOpenPoolsDrawer={() => setPoolsDrawerOpen(true)}
             />
           </div>
 
           {/* Block 4: Center Rift Stage + CHOKEPOINT Call */}
-          <div className="xl:col-span-6 flex flex-col gap-2.5">
+          <div className="lg:col-span-6 flex flex-col gap-2.5">
             <RiftStagePanel
               rift={activeCandidate?.rift ?? solver.lockedRift}
               activeChamp={activeCandidate?.champ}
@@ -806,12 +889,19 @@ export function ChokepointWorkspace() {
             />
             <ChokepointCallCard
               candidates={solver.candidates}
+              banRecommendations={solver.banRecommendations}
               selectedRank={selectedRank}
               hoveredRank={hoveredRank}
               duoFractures={solver.duoFractures}
               lockedCompProfile={solver.lockedCompProfile}
               draftComplete={solver.draftComplete}
               nextTurn={solver.nextTurn}
+              firstPickSide={board.firstPickSide}
+              c9Side={board.c9Side}
+              blueTeamName={board.blueTeamName}
+              redTeamName={board.redTeamName}
+              activeTarget={board.activeTarget}
+              isFocusedOnEmptyBan={isFocusedOnEmptyBan}
               c9WinPct={solver.liveWinProb.c9WinPct}
               isLiveMatch={isLiveMatch}
               latestLiveGameNumber={liveSession?.series.games.length}
@@ -828,11 +918,15 @@ export function ChokepointWorkspace() {
               onHoverRank={setHoveredRank}
               onSelectRank={setSelectedRank}
               onLockCandidate={handleLockCandidate}
+              onApplyBan={handleApplyBan}
             />
 
             {/* Optional Quick Champion Assign Bar when a slot is clicked */}
             {showPicker ? (
-              <div className="rounded-lg border border-[#C8AA6E]/50 bg-[#171B22] p-2.5">
+              <div
+                ref={pickerContainerRef}
+                className="rounded-lg border border-[#C8AA6E]/50 bg-[#171B22] p-2.5"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-[#C8AA6E]">
@@ -843,13 +937,39 @@ export function ChokepointWorkspace() {
                             const r = (
                               board.activeTarget.side === "B" ? board.bluePicks : board.redPicks
                             )[board.activeTarget.slotIndex]?.role;
-                            return r ? ` (${r})` : "";
+                            return r ? ` (${r})` : " (FLEX)";
                           })()
                         : ""}
                     </span>
                     <span className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-0.5 text-[10px] font-medium text-[#9AA4B2]">
-                      {totalOpenCount} open · {board.burnedChamps.length} burned · {data.meta.seriesCount} GRID pro series
+                      {totalOpenCount} open · {board.burnedChamps.length} burned · {data.champions.length} total champions
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setAutoAdvanceTurn((v) => !v)}
+                      title="Automatically advance along the official 20-step pick/ban snake order after each selection"
+                      className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                        autoAdvanceTurn
+                          ? "border-[#10B981]/50 bg-[#10B981]/15 text-[#34D399]"
+                          : "border-[#262C36] bg-[#0F1217] text-[#9AA4B2] hover:text-[#ECEFF4]"
+                      }`}
+                    >
+                      Auto-Advance: {autoAdvanceTurn ? "ON" : "OFF"}
+                    </button>
+                    {board.activeTarget.kind === "pick" && board.activeTarget.slotIndex < 3 ? (
+                      <button
+                        type="button"
+                        onClick={() => setLockAsFlex((v) => !v)}
+                        title="Hold multi-role picks unassigned in B1–B3 / R1–R3 before committing a lane in Phase 2"
+                        className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                          lockAsFlex
+                            ? "border-[#388BFD]/50 bg-[#388BFD]/20 text-[#388BFD]"
+                            : "border-[#262C36] bg-[#0F1217] text-[#9AA4B2] hover:text-[#ECEFF4]"
+                        }`}
+                      >
+                        Hold Flex: {lockAsFlex ? "ON" : "OFF"}
+                      </button>
+                    ) : null}
                   </div>
                   <div className="flex items-center gap-2">
                     {activeTargetChamp ? (
@@ -869,16 +989,28 @@ export function ChokepointWorkspace() {
                       </button>
                     ) : null}
                     <input
+                      ref={pickerInputRef}
                       type="text"
                       value={pickerSearch}
                       onChange={(e) => setPickerSearch(e.target.value)}
-                      placeholder="Filter open pro champions..."
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setShowPicker(false);
+                          return;
+                        }
+                        if (e.key === "Enter" && filteredPickerChamps.length > 0) {
+                          e.preventDefault();
+                          assignChampionToTarget(filteredPickerChamps[0].name);
+                        }
+                      }}
+                      placeholder="Search all 173 champions (Enter locks top)..."
                       className="rounded border border-[#262C36] bg-[#0F1217] px-2 py-1 text-xs text-[#ECEFF4] focus:border-[#388BFD] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPicker(false)}
-                      className="text-xs text-[#9AA4B2] hover:text-[#ECEFF4]"
+                      className="min-h-[28px] min-w-[28px] text-xs text-[#9AA4B2] hover:text-[#ECEFF4]"
                       aria-label="Close champion picker"
                     >
                       ✕
@@ -901,7 +1033,7 @@ export function ChokepointWorkspace() {
                         key={roleOpt}
                         type="button"
                         onClick={() => setPickerRoleFilter(roleOpt)}
-                        className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                        className={`min-h-[28px] rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                           isActive
                             ? "border-[#388BFD] bg-[#388BFD]/20 text-[#ECEFF4]"
                             : "border-[#262C36] bg-[#0F1217] text-[#9AA4B2] hover:border-[#4B5563] hover:text-[#ECEFF4]"
@@ -911,6 +1043,11 @@ export function ChokepointWorkspace() {
                       </button>
                     );
                   })}
+                  {pickerSearch.trim().length > 0 && pickerRoleFilter !== "ALL" ? (
+                    <span className="ml-1 text-[10px] font-medium text-[#388BFD]">
+                      Searching all {data.champions.length} champions
+                    </span>
+                  ) : null}
                 </div>
 
                 {/* Scrollable Full Pro Roster Portrait Grid */}
@@ -926,9 +1063,10 @@ export function ChokepointWorkspace() {
                         <ChampionAvatar name={c.name} size="sm" />
                         <div className="min-w-0 flex-1">
                           <div className="truncate font-medium leading-tight">{c.name}</div>
-                          <div className="text-[10px] text-[#9AA4B2] leading-tight">
-                            {c.primaryRole}
-                            {c.flexRoles.length > 1 ? " · FLEX" : ""}
+                          <div className="truncate text-[10px] text-[#9AA4B2] leading-tight">
+                            {c.games === 0
+                              ? "n=0 · No GRID pro games"
+                              : `${c.primaryRole}${c.flexRoles.length > 1 ? " · FLEX" : ""} · n=${c.games}`}
                           </div>
                         </div>
                       </button>
@@ -936,7 +1074,7 @@ export function ChokepointWorkspace() {
                   </div>
                 ) : (
                   <div className="flex items-center justify-between rounded border border-[#262C36] bg-[#0F1217] px-3 py-2 text-xs text-[#9AA4B2]">
-                    <span>No open pro champions match &ldquo;{pickerSearch}&rdquo; in {pickerRoleFilter}.</span>
+                    <span>No open champions match &ldquo;{pickerSearch}&rdquo;.</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -949,12 +1087,37 @@ export function ChokepointWorkspace() {
                     </button>
                   </div>
                 )}
+
+                {unavailablePickerMatches.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#262C36] pt-1.5 text-[10px] text-[#9AA4B2]">
+                    <span className="font-semibold text-[#9AA4B2]">Unavailable:</span>
+                    {unavailablePickerMatches.map(({ champion, reason }) => (
+                      <span
+                        key={champion.name}
+                        className="inline-flex items-center gap-1 rounded border border-[#262C36] bg-[#0F1217]/60 px-1.5 py-0.5 text-[#9AA4B2] opacity-75"
+                      >
+                        <span className="line-through">{champion.name}</span>
+                        <span
+                          className={`font-semibold ${
+                            reason === "BURNED"
+                              ? "text-[#C8AA6E]"
+                              : reason === "BANNED"
+                              ? "text-[#F87171]"
+                              : "text-[#388BFD]"
+                          }`}
+                        >
+                          {reason}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
 
           {/* Block 3: Right Red Side */}
-          <div className="xl:col-span-3">
+          <div className="lg:col-span-3">
             <TeamDraftColumn
               side="R"
               teamName={board.redTeamName}
@@ -968,13 +1131,15 @@ export function ChokepointWorkspace() {
               onSelectSlot={handleSelectSlot}
               onClearSlot={handleClearSlot}
               onMoveOffRole={handleMoveOffRole}
+              onAssignOrSwapRole={handleAssignOrSwapRole}
+              onHoldFlex={handleHoldFlex}
               onOpenPoolsDrawer={() => setPoolsDrawerOpen(true)}
             />
           </div>
         </div>
       </main>
 
-      <footer className="mx-auto w-full max-w-[1600px] px-4 pb-2.5 text-center text-[10px] text-[#64748B] print:hidden">
+      <footer className="mx-auto w-full max-w-[1600px] px-4 pb-2.5 text-center text-[11px] text-[#9AA4B2] print:hidden">
         JR // CHOKEPOINT isn&apos;t endorsed by Riot Games and doesn&apos;t reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
       </footer>
 
@@ -983,7 +1148,11 @@ export function ChokepointWorkspace() {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 print:hidden"
           role="dialog"
+          aria-modal="true"
           aria-label="Start New Live Match or Custom Scrim"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewMatchModalOpen(false);
+          }}
         >
           <div className="w-full max-w-md rounded-lg border border-[#262C36] bg-[#12161D] p-5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#262C36] pb-3">
@@ -1005,6 +1174,12 @@ export function ChokepointWorkspace() {
             </div>
 
             <div className="mt-4 space-y-3 text-xs">
+              {liveSession ? (
+                <div className="rounded border border-[#F59E0B]/45 bg-[#F59E0B]/10 px-2.5 py-2 text-[11px] text-[#FEF3C7]">
+                  Starting a new match will replace your active Live Bo5 ({liveSession.series.teamsLabel} · Game {liveSession.viewingGameNumber}).
+                </div>
+              ) : null}
+
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#9AA4B2] mb-1">
                   Cloud9 Kia Side (Game 1)
@@ -1019,7 +1194,7 @@ export function ChokepointWorkspace() {
                         : "border-[#262C36] bg-[#171B22] text-[#9AA4B2] hover:text-[#ECEFF4]"
                     }`}
                   >
-                    Blue Side (First Pick)
+                    Blue Side
                   </button>
                   <button
                     type="button"
@@ -1030,7 +1205,37 @@ export function ChokepointWorkspace() {
                         : "border-[#262C36] bg-[#171B22] text-[#9AA4B2] hover:text-[#ECEFF4]"
                     }`}
                   >
-                    Red Side (Counter Pick)
+                    Red Side
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#9AA4B2] mb-1">
+                  First Pick Order (2026 Draft Selection)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewMatchFirstPickSide("blue")}
+                    className={`rounded border px-3 py-2 font-semibold transition-colors ${
+                      newMatchFirstPickSide === "blue"
+                        ? "border-[#388BFD] bg-[#388BFD]/20 text-[#388BFD]"
+                        : "border-[#262C36] bg-[#171B22] text-[#9AA4B2] hover:text-[#ECEFF4]"
+                    }`}
+                  >
+                    Blue Picks First
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewMatchFirstPickSide("red")}
+                    className={`rounded border px-3 py-2 font-semibold transition-colors ${
+                      newMatchFirstPickSide === "red"
+                        ? "border-[#E84057] bg-[#E84057]/20 text-[#E84057]"
+                        : "border-[#262C36] bg-[#171B22] text-[#9AA4B2] hover:text-[#ECEFF4]"
+                    }`}
+                  >
+                    Red Picks First
                   </button>
                 </div>
               </div>
@@ -1133,6 +1338,8 @@ export function ChokepointWorkspace() {
       <PoolsScrimsDrawer
         open={poolsDrawerOpen}
         onClose={() => setPoolsDrawerOpen(false)}
+        board={board}
+        data={data}
         c9Team={c9TeamProfile}
         oppTeam={oppTeamProfile}
         champMap={champMap}

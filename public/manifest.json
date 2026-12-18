@@ -1,0 +1,18 @@
+{
+  "name": "JR // CHOKEPOINT — Hard Fearless Draft & Macro Desk",
+  "short_name": "CHOKEPOINT",
+  "description": "100% client-side Hard Fearless League of Legends draft solver and GRID macro desk for backstage green-room prep.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F1217",
+  "theme_color": "#12161D",
+  "orientation": "landscape",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

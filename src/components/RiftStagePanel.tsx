@@ -167,21 +167,21 @@ export function RiftStagePanel({
             {/* Baron / Voidgrubs Pit Alcove */}
             <circle cx="104" cy="70" r="10.5" fill="#0B0F15" stroke="#64748B" strokeWidth="1.2" />
             <circle cx="104" cy="70" r="3.5" fill="#A855F7" fillOpacity="0.7" />
-            <text x="104" y="54" textAnchor="middle" fill="#9AA4B2" fontSize="7.5" fontWeight="600">
+            <text x="104" y="54" textAnchor="middle" fill="#9AA4B2" fontSize="8.5" fontWeight="600">
               GRUBS / BARON
             </text>
 
             {/* Dragon Pit Alcove */}
             <circle cx="216" cy="170" r="10.5" fill="#0B0F15" stroke="#64748B" strokeWidth="1.2" />
             <circle cx="216" cy="170" r="3.5" fill="#F59E0B" fillOpacity="0.75" />
-            <text x="216" y="191" textAnchor="middle" fill="#9AA4B2" fontSize="7.5" fontWeight="600">
+            <text x="216" y="191" textAnchor="middle" fill="#9AA4B2" fontSize="8.5" fontWeight="600">
               DRAGON
             </text>
 
             {rift?.hasAtakhan ? (
               <g>
                 <rect x="234" y="148" width="54" height="13" rx="3" fill="#C8AA6E" fillOpacity="0.16" stroke="#C8AA6E" strokeOpacity="0.55" />
-                <text x="261" y="157" textAnchor="middle" fill="#C8AA6E" fontSize="7" fontWeight="700">
+                <text x="261" y="157" textAnchor="middle" fill="#C8AA6E" fontSize="8" fontWeight="700">
                   ATAKHAN 15.x
                 </text>
               </g>
@@ -198,13 +198,13 @@ export function RiftStagePanel({
             {/* Blue (Bottom-Left) & Red (Top-Right) Nexus Bases */}
             <polygon points="10,230 56,230 10,184" fill="#388BFD" fillOpacity="0.22" stroke="#388BFD" strokeOpacity="0.6" />
             <rect x="19" y="209" width="12" height="12" rx="2" transform="rotate(45 25 215)" fill="#388BFD" fillOpacity="0.85" />
-            <text x="42" y="226" fill="#388BFD" fontSize="7" fontWeight="700">
+            <text x="42" y="226" fill="#388BFD" fontSize="8" fontWeight="700">
               {c9Side === "B" ? "BLUE · OURS" : "BLUE"}
             </text>
 
             <polygon points="310,10 264,10 310,56" fill="#E84057" fillOpacity="0.22" stroke="#E84057" strokeOpacity="0.6" />
             <rect x="289" y="19" width="12" height="12" rx="2" transform="rotate(45 295 25)" fill="#E84057" fillOpacity="0.85" />
-            <text x="278" y="19" textAnchor="end" fill="#E84057" fontSize="7" fontWeight="700">
+            <text x="278" y="19" textAnchor="end" fill="#E84057" fontSize="8" fontWeight="700">
               {c9Side === "R" ? "RED · OURS" : "RED"}
             </text>
 
@@ -240,6 +240,7 @@ export function RiftStagePanel({
         {/* Concise Spatial Legend & Factual GRID Receipt */}
         <div className="md:col-span-5 space-y-1.5 text-xs">
           <div
+            title="Primary early-game map sector where this champion's early kills and pressure cluster in GRID"
             className={`rounded border px-2 py-1.5 ${
               c9Side === "B"
                 ? "border-[#388BFD]/35 bg-[#388BFD]/10"
@@ -259,6 +260,7 @@ export function RiftStagePanel({
           </div>
 
           <div
+            title="Opponent early-map quadrant pressured or severed by this draft path"
             className={`rounded border px-2 py-1.5 ${
               c9Side === "B"
                 ? "border-[#E84057]/35 bg-[#E84057]/10"

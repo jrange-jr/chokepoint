@@ -11,6 +11,7 @@ import type {
   DraftSlotAssignment,
   DuoAggregate,
   DuoFracture,
+  FlexRoleDistributionItem,
   GridAggregates,
   LiveDraftWinProb,
   MatchupAggregate,
@@ -25,6 +26,7 @@ import type {
   SolverResult,
   TeamAggregate,
   TeamPlayerPoolItem,
+  TeamPlayerProfile,
 } from "./types";
 
 const ROLES: readonly TeamRole[] = ["TOP", "JGL", "MID", "BOT", "SUP"];
@@ -373,6 +375,236 @@ function openRoles(slots: readonly DraftSlotAssignment[]): TeamRole[] {
   return ROLES.filter((r) => !filled.has(r));
 }
 
+export function getChampionRoleDistribution(
+  champ: ChampionAggregate | undefined
+): FlexRoleDistributionItem[] {
+  if (!champ) return [];
+  const roles =
+    champ.flexRoles.length > 0
+      ? [...new Set([champ.primaryRole, ...champ.flexRoles])]
+      : [champ.primaryRole];
+  const counts = roles.map((role) => ({
+    role,
+    games: champ.roleCounts[role] ?? 0,
+  }));
+  const total = counts.reduce((sum, item) => sum + item.games, 0);
+  if (total <= 0) {
+    const even = Math.floor(100 / roles.length);
+    let rem = 100 - even * roles.length;
+    return counts.map((item) => {
+      const extra = rem > 0 ? 1 : 0;
+      if (rem > 0) rem -= 1;
+      return { role: item.role, games: 0, sharePct: even + extra };
+    });
+  }
+  const raw = counts.map((item) => ({
+    role: item.role,
+    games: item.games,
+    sharePct: Math.round((item.games / total) * 100),
+  }));
+  raw.sort((a, b) => b.games - a.games);
+  const diff = 100 - raw.reduce((s, r) => s + r.sharePct, 0);
+  if (raw.length > 0 && diff !== 0) {
+    raw[0] = { ...raw[0], sharePct: Math.max(1, raw[0].sharePct + diff) };
+  }
+  return raw;
+}
+
+function enumerateFlexAssignments(
+  slots: readonly DraftSlotAssignment[],
+  idx: SolverIndexes
+): TeamRole[][] {
+  const lockedConcrete = new Set<TeamRole>();
+  const flexIndices: number[] = [];
+  const flexChoices: TeamRole[][] = [];
+
+  for (let i = 0; i < slots.length; i += 1) {
+    const s = slots[i];
+    if (!s.champ) continue;
+    if (s.role) {
+      lockedConcrete.add(s.role);
+    } else {
+      const c = idx.champByName.get(s.champ);
+      const eligible = c
+        ? [...new Set([c.primaryRole, ...c.flexRoles])]
+        : [...ROLES];
+      flexIndices.push(i);
+      flexChoices.push(eligible);
+    }
+  }
+
+  if (flexIndices.length === 0) return [];
+
+  const results: TeamRole[][] = [];
+  const used = new Set<TeamRole>(lockedConcrete);
+  const current: TeamRole[] = new Array(flexIndices.length);
+
+  function backtrack(pos: number) {
+    if (pos === flexIndices.length) {
+      results.push([...current]);
+      return;
+    }
+    const choices = flexChoices[pos];
+    for (let j = 0; j < choices.length; j += 1) {
+      const r = choices[j];
+      if (used.has(r)) continue;
+      used.add(r);
+      current[pos] = r;
+      backtrack(pos + 1);
+      used.delete(r);
+    }
+  }
+  backtrack(0);
+
+  return results;
+}
+
+function feasibleOpenRolesWithIdx(
+  slots: readonly DraftSlotAssignment[],
+  idx: SolverIndexes
+): TeamRole[] {
+  const hasUnassignedFlex = slots.some((s) => Boolean(s.champ) && !s.role);
+  if (!hasUnassignedFlex) return openRoles(slots);
+
+  const assignments = enumerateFlexAssignments(slots, idx);
+  if (assignments.length === 0) return openRoles(slots);
+
+  const concreteFilled = filledRoles(slots);
+  const openSet = new Set<TeamRole>();
+  for (const perm of assignments) {
+    const used = new Set<TeamRole>(concreteFilled);
+    for (const r of perm) used.add(r);
+    for (const r of ROLES) {
+      if (!used.has(r)) openSet.add(r);
+    }
+  }
+  return ROLES.filter((r) => openSet.has(r));
+}
+
+export function feasibleOpenRoles(
+  slots: readonly DraftSlotAssignment[],
+  data: GridAggregates
+): TeamRole[] {
+  return feasibleOpenRolesWithIdx(slots, getIndexes(data));
+}
+
+function resolveFlexTeamSlotsInternal(
+  slots: readonly DraftSlotAssignment[],
+  oppSlots: readonly DraftSlotAssignment[],
+  side: TeamSide,
+  teamName: string,
+  oppTeamName: string,
+  gameNumber: number,
+  data: GridAggregates,
+  idx: SolverIndexes,
+  overrideMap: Map<string, ScrimOverride>
+): DraftSlotAssignment[] {
+  const flexIndices: number[] = [];
+  for (let i = 0; i < slots.length; i += 1) {
+    if (slots[i].champ && !slots[i].role) flexIndices.push(i);
+  }
+  if (flexIndices.length === 0) return [...slots];
+
+  const teamObj = idx.teamByName.get(teamName);
+  const starterFor = (role: TeamRole): string | undefined => {
+    const p =
+      teamObj?.players.find((pl) => pl.role === role && pl.isStarter) ??
+      teamObj?.players.find((pl) => pl.role === role);
+    return p?.name || slots.find((s) => s.role === role)?.playerName;
+  };
+
+  const assignments = enumerateFlexAssignments(slots, idx);
+  if (assignments.length === 0) {
+    const fallbackOpen = openRoles(slots);
+    let fbIdx = 0;
+    return slots.map((s) => {
+      if (s.champ && !s.role) {
+        const c = idx.champByName.get(s.champ);
+        const role = fallbackOpen[fbIdx++] ?? c?.primaryRole ?? "MID";
+        return { ...s, role, playerName: s.playerName ?? starterFor(role) };
+      }
+      return s;
+    });
+  }
+
+  let bestSlots: DraftSlotAssignment[] = [...slots];
+  let bestProb = -Infinity;
+
+  for (const perm of assignments) {
+    const used = new Set<TeamRole>(filledRoles(slots));
+    for (const r of perm) used.add(r);
+    const remainingOpen = ROLES.filter((r) => !used.has(r));
+    let remIdx = 0;
+    let flexCursor = 0;
+
+    const candidateSlots = slots.map((s) => {
+      if (s.champ && !s.role) {
+        const assignedRole = perm[flexCursor++];
+        return {
+          ...s,
+          role: assignedRole,
+          playerName: starterFor(assignedRole),
+        };
+      }
+      if (!s.champ) {
+        const openRole = remainingOpen[remIdx++] ?? s.role ?? "MID";
+        return {
+          ...s,
+          role: openRole,
+          playerName: starterFor(openRole),
+        };
+      }
+      return s;
+    });
+
+    const ev = evaluateBoard(
+      candidateSlots,
+      oppSlots,
+      side,
+      teamName,
+      oppTeamName,
+      gameNumber,
+      data,
+      idx,
+      overrideMap
+    );
+    if (ev.prob > bestProb) {
+      bestProb = ev.prob;
+      bestSlots = candidateSlots;
+    }
+  }
+
+  return bestSlots;
+}
+
+export function resolveFlexTeamSlots(
+  slots: readonly DraftSlotAssignment[],
+  oppSlots: readonly DraftSlotAssignment[],
+  side: TeamSide,
+  teamName: string,
+  oppTeamName: string,
+  gameNumber: number,
+  data: GridAggregates,
+  scrimOverrides: readonly ScrimOverride[] = []
+): DraftSlotAssignment[] {
+  const idx = getIndexes(data);
+  const overrideMap = new Map<string, ScrimOverride>();
+  for (const ov of normalizeScrimOverrides(scrimOverrides, data.champions)) {
+    overrideMap.set(`${canonicalChampionKey(ov.champ)}|${ov.role ?? "*"}`, ov);
+  }
+  return resolveFlexTeamSlotsInternal(
+    slots,
+    oppSlots,
+    side,
+    teamName,
+    oppTeamName,
+    gameNumber,
+    data,
+    idx,
+    overrideMap
+  );
+}
+
 function isStrictRoleEligible(
   c: ChampionAggregate,
   role: TeamRole,
@@ -488,6 +720,11 @@ export function detectOffRolePick(
 
   const openPrimaryIdx = teamPicks.findIndex((s) => s.role === primaryRole && !s.champ);
   const moveTargetSlotIndex = openPrimaryIdx >= 0 ? openPrimaryIdx : null;
+  const swapTargetIdx =
+    moveTargetSlotIndex === null
+      ? teamPicks.findIndex((s, idx) => s.role === primaryRole && Boolean(s.champ) && teamPicks[idx] !== slot)
+      : -1;
+  const swapTargetSlotIndex = swapTargetIdx >= 0 ? swapTargetIdx : null;
 
   return {
     champ: slot.champ,
@@ -496,8 +733,162 @@ export function detectOffRolePick(
     primaryRole,
     primarySharePct,
     moveTargetSlotIndex,
+    swapTargetSlotIndex,
     label: `Off-role · ${assignedSharePct}% ${slot.role} in GRID (${primaryRole} ${primarySharePct}%)`,
   };
+}
+
+/**
+ * Holds a Phase-1 multi-role flex pick in an unassigned FLEX state (`role: null`).
+ */
+export function holdPickAsUnassignedFlex(
+  teamPicks: readonly DraftSlotAssignment[],
+  slotIndex: number,
+  champ: ChampionAggregate | undefined
+): DraftSlotAssignment[] {
+  const slot = teamPicks[slotIndex];
+  if (!slot?.champ || !champ || champ.flexRoles.length <= 1) return [...teamPicks];
+  return teamPicks.map((s, idx) =>
+    idx === slotIndex
+      ? {
+          ...s,
+          role: null,
+          flex: true,
+          playerName: undefined,
+        }
+      : s
+  );
+}
+
+/**
+ * Assigns a locked pick (or swaps two occupied lanes) to `targetRole` in 1 click,
+ * maintaining a valid 5-role lane structure across the team's 5 slots.
+ */
+export function assignOrSwapPickRole(
+  teamPicks: readonly DraftSlotAssignment[],
+  fromSlotIndex: number,
+  targetRole: TeamRole,
+  teamPlayers: readonly TeamPlayerProfile[] = []
+): DraftSlotAssignment[] {
+  const fromSlot = teamPicks[fromSlotIndex];
+  if (!fromSlot?.champ) return [...teamPicks];
+
+  const starterFor = (role: TeamRole): string | undefined => {
+    const match =
+      teamPlayers.find((p) => p.role === role && p.isStarter) ??
+      teamPlayers.find((p) => p.role === role);
+    if (match?.name) return match.name;
+    return teamPicks.find((s) => s.role === role)?.playerName;
+  };
+
+  if (fromSlot.role === targetRole) return [...teamPicks];
+
+  const targetIdx = teamPicks.findIndex(
+    (s, idx) => idx !== fromSlotIndex && s.role === targetRole
+  );
+  const otherRoles = new Set(
+    teamPicks
+      .filter((_, idx) => idx !== fromSlotIndex)
+      .map((s) => s.role)
+      .filter((r): r is TeamRole => Boolean(r))
+  );
+  const freedRole =
+    fromSlot.role ?? ROLES.find((r) => !otherRoles.has(r)) ?? "MID";
+
+  if (targetIdx < 0) {
+    return teamPicks.map((s, idx) =>
+      idx === fromSlotIndex
+        ? {
+            ...s,
+            role: targetRole,
+            playerName: starterFor(targetRole) ?? s.playerName,
+          }
+        : s
+    );
+  }
+
+  const targetSlot = teamPicks[targetIdx];
+
+  // Case 1: Target lane is occupied -> 1-click Swap ↔ <ROLE>
+  if (targetSlot.champ) {
+    if (fromSlot.role !== null) {
+      return teamPicks.map((s, idx) => {
+        if (idx === fromSlotIndex) {
+          return {
+            ...s,
+            champ: targetSlot.champ,
+            flex: targetSlot.flex,
+          };
+        }
+        if (idx === targetIdx) {
+          return {
+            ...s,
+            champ: fromSlot.champ,
+            flex: fromSlot.flex,
+          };
+        }
+        return s;
+      });
+    }
+    return teamPicks.map((s, idx) => {
+      if (idx === fromSlotIndex) {
+        return {
+          ...s,
+          role: targetRole,
+          playerName: starterFor(targetRole),
+        };
+      }
+      if (idx === targetIdx) {
+        return {
+          ...s,
+          role: freedRole,
+          playerName: starterFor(freedRole),
+        };
+      }
+      return s;
+    });
+  }
+
+  // Case 2: Target lane is empty -> Commit unassigned FLEX in-place or Move committed pick
+  if (fromSlot.role === null) {
+    return teamPicks.map((s, idx) => {
+      if (idx === fromSlotIndex) {
+        return {
+          ...s,
+          role: targetRole,
+          playerName: starterFor(targetRole),
+        };
+      }
+      if (idx === targetIdx) {
+        return {
+          ...s,
+          champ: null,
+          role: freedRole,
+          flex: false,
+          playerName: starterFor(freedRole),
+        };
+      }
+      return s;
+    });
+  }
+
+  return teamPicks.map((s, idx) => {
+    if (idx === targetIdx) {
+      return {
+        ...s,
+        champ: fromSlot.champ,
+        role: targetRole,
+        flex: fromSlot.flex,
+      };
+    }
+    if (idx === fromSlotIndex) {
+      return {
+        ...s,
+        champ: null,
+      };
+    }
+    return s;
+  });
 }
 
 /**
@@ -649,8 +1040,31 @@ function computeLiveDraftWinProbInternal(
   const blueByRole: Partial<Record<TeamRole, string>> = {};
   const redByRole: Partial<Record<TeamRole, string>> = {};
 
-  for (let i = 0; i < board.bluePicks.length; i += 1) {
-    const s = board.bluePicks[i];
+  const resolvedBluePicks = resolveFlexTeamSlotsInternal(
+    board.bluePicks,
+    board.redPicks,
+    "B",
+    board.blueTeamName,
+    board.redTeamName,
+    board.gameNumber,
+    data,
+    idx,
+    overrideMap
+  );
+  const resolvedRedPicks = resolveFlexTeamSlotsInternal(
+    board.redPicks,
+    resolvedBluePicks,
+    "R",
+    board.redTeamName,
+    board.blueTeamName,
+    board.gameNumber,
+    data,
+    idx,
+    overrideMap
+  );
+
+  for (let i = 0; i < resolvedBluePicks.length; i += 1) {
+    const s = resolvedBluePicks[i];
     if (!s.champ) continue;
     if (s.role) blueByRole[s.role] = s.champ;
     const c = idx.champByName.get(s.champ);
@@ -674,8 +1088,8 @@ function computeLiveDraftWinProbInternal(
     if (ov) scrimDeltaPct += ov.deltaPct;
   }
 
-  for (let i = 0; i < board.redPicks.length; i += 1) {
-    const s = board.redPicks[i];
+  for (let i = 0; i < resolvedRedPicks.length; i += 1) {
+    const s = resolvedRedPicks[i];
     if (!s.champ) continue;
     if (s.role) redByRole[s.role] = s.champ;
     const c = idx.champByName.get(s.champ);
@@ -1223,8 +1637,8 @@ export function runChokepointSolver(
   const idx = getIndexes(data);
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
 
-  const c9Slots = board.c9Side === "B" ? board.bluePicks : board.redPicks;
-  const oppSlots = board.c9Side === "B" ? board.redPicks : board.bluePicks;
+  const rawC9Slots = board.c9Side === "B" ? board.bluePicks : board.redPicks;
+  const rawOppSlots = board.c9Side === "B" ? board.redPicks : board.bluePicks;
   const oppSide: TeamSide = board.c9Side === "B" ? "R" : "B";
   const c9TeamName = board.c9Side === "B" ? board.blueTeamName : board.redTeamName;
   const oppTeamName = board.c9Side === "B" ? board.redTeamName : board.blueTeamName;
@@ -1235,6 +1649,29 @@ export function runChokepointSolver(
   for (const ov of normalizeScrimOverrides(scrimOverrides, data.champions)) {
     overrideMap.set(`${canonicalChampionKey(ov.champ)}|${ov.role ?? "*"}`, ov);
   }
+
+  const oppSlots = resolveFlexTeamSlotsInternal(
+    rawOppSlots,
+    rawC9Slots,
+    oppSide,
+    oppTeamName,
+    c9TeamName,
+    board.gameNumber,
+    data,
+    idx,
+    overrideMap
+  );
+  const c9Slots = resolveFlexTeamSlotsInternal(
+    rawC9Slots,
+    oppSlots,
+    board.c9Side,
+    c9TeamName,
+    oppTeamName,
+    board.gameNumber,
+    data,
+    idx,
+    overrideMap
+  );
 
   const currentPicks = [
     ...board.bluePicks.map((s) => s.champ).filter((x): x is string => Boolean(x)),
@@ -1265,7 +1702,7 @@ export function runChokepointSolver(
   );
   const baseCompProfile = computeCompProfile(c9Slots, idx);
 
-  const c9OpenRoles = openRoles(c9Slots);
+  const c9OpenRoles = feasibleOpenRolesWithIdx(rawC9Slots, idx);
   const preferredRoles: TeamRole[] =
     c9OpenRoles.length > 0 ? c9OpenRoles : ["JGL", "MID", "TOP", "BOT", "SUP"];
 
@@ -1603,9 +2040,9 @@ export function runChokepointSolver(
     const winProbPct = round2(ev.prob * 100);
     const remAfterPick = openRoles(nextC9).length + oppOpen.length;
     const floorSpread =
-      remAfterPick > 0 ? Math.max(0.5, (ev.prob - Math.min(ev.prob, dual.floor)) * 100) : 0;
+      remAfterPick > 0 ? Math.max(0, (ev.prob - Math.min(ev.prob, dual.floor)) * 100) : 0;
     const ceilSpread =
-      remAfterPick > 0 ? Math.max(0.6, (Math.max(ev.prob, dual.ceiling) - ev.prob) * 100) : 0;
+      remAfterPick > 0 ? Math.max(0, (Math.max(ev.prob, dual.ceiling) - ev.prob) * 100) : 0;
     const safeFloorPct = round2(clamp(winProbPct - floorSpread, 25, winProbPct));
     const punishCeilingPct = round2(clamp(winProbPct + ceilSpread, winProbPct, 74));
 
@@ -1675,7 +2112,7 @@ export function runChokepointSolver(
       afterBanSafe = countOpenRoleOptions(enemyTargetRole, oppTeamName, postBanMask, idx, enemyRolePlayer);
 
       const primaryEnemyTarget = branchBanTargets[0] ?? enemyTargetRole;
-      branchBlind = `If ${oppTeamName} blinds ${primaryEnemyTarget} (${enemyTargetRole}) → Lock ${cand.champ.name} to claim ${sectorLabel(c9OpeningSector)}`;
+      branchBlind = `If ${oppTeamName} blinds ${primaryEnemyTarget} (${enemyTargetRole}) → Lock ${cand.champ.name} around ${sectorLabel(c9OpeningSector)}`;
       branchHold = mayRecommendPhase2Bans
         ? `If ${oppTeamName} holds ${enemyTargetRole} to Phase 2 → Ban ${branchBanTargets.join(" + ") || `top available ${enemyTargetRole}`} to drop their ${enemyTargetRole} safe pool to ${afterBanSafe}`
         : `Phase-2 bans are complete; keep ${enemyTargetRole} covered with ${oppSafeCount} safe blind${oppSafeCount === 1 ? "" : "s"}`;
@@ -1722,10 +2159,10 @@ export function runChokepointSolver(
       }
     }
     if (!howToWin && enemyTargetRole && branchBanTargets.length > 0) {
-      howToWin = `Banning ${branchBanTargets.join(" + ")} in Phase 2 drops ${oppTeamName}'s open ${enemyTargetRole} safe pool to ${afterBanSafe} in Game ${board.gameNumber}. Lock ${cand.champ.name} (${candWrPct}% WR, ${gdSign}${cand.champ.avgGD14} GD@14, n=${cand.champ.games}) to control ${sectorLabel(c9OpeningSector)} for ${objName} (${objClock}).`;
+      howToWin = `Banning ${branchBanTargets.join(" + ")} in Phase 2 drops ${oppTeamName}'s open ${enemyTargetRole} safe pool to ${afterBanSafe} in Game ${board.gameNumber}. Lock ${cand.champ.name} (${candWrPct}% WR, ${gdSign}${cand.champ.avgGD14} GD@14, n=${cand.champ.games}) around ${sectorLabel(c9OpeningSector)} for ${objName} (${objClock}).`;
     }
     if (!howToWin) {
-      howToWin = `Lock ${cand.champ.name} (${candWrPct}% WR, ${gdSign}${cand.champ.avgGD14} GD@14, n=${cand.champ.games}) to control ${sectorLabel(c9OpeningSector)} and contest ${objName} (${objClock}); close out ${oppTeamName}'s draft in Game ${board.gameNumber}.`;
+      howToWin = `Lock ${cand.champ.name} (${candWrPct}% WR, ${gdSign}${cand.champ.avgGD14} GD@14, n=${cand.champ.games}) around ${sectorLabel(c9OpeningSector)} and contest ${objName} (${objClock}); close out ${oppTeamName}'s draft in Game ${board.gameNumber}.`;
     }
 
     // Verified Positive GRID Duo Synergy ONLY (WR >= 50%, positive lift over baseline, n >= 5)
@@ -1989,9 +2426,18 @@ export function runChokepointSolver(
     board.redPicks,
     board.firstPickSide ?? "blue"
   );
+  const focusedBanIsEmpty =
+    board.activeTarget.kind === "ban" &&
+    !(board.activeTarget.side === "B" ? board.blueBans : board.redBans)[
+      board.activeTarget.slotIndex
+    ];
   const banRecommendations: BanRecommendation[] = [];
-  if (nextTurn?.kind === "ban") {
-    const targetSide: TeamSide = nextTurn.side === "B" ? "R" : "B";
+  if (nextTurn?.kind === "ban" || focusedBanIsEmpty) {
+    const actingSide: TeamSide =
+      nextTurn?.kind === "ban" ? nextTurn.side : board.activeTarget.side;
+    const banSlotIndex =
+      nextTurn?.kind === "ban" ? nextTurn.slotIndex : board.activeTarget.slotIndex;
+    const targetSide: TeamSide = actingSide === "B" ? "R" : "B";
     const targetSlots = targetSide === "B" ? board.bluePicks : board.redPicks;
     const targetTeamName = targetSide === "B" ? board.blueTeamName : board.redTeamName;
     const scoredBans = new Map<string, { recommendation: BanRecommendation; score: number }>();
@@ -2001,8 +2447,8 @@ export function runChokepointSolver(
         const key = `${target.champ}|${role}`;
         scoredBans.set(key, {
           recommendation: {
-            actingSide: nextTurn.side,
-            banSlotIndex: nextTurn.slotIndex,
+            actingSide,
+            banSlotIndex,
             champ: target.champ,
             role,
             opponentGames: target.oppGames,
@@ -2041,4 +2487,55 @@ export function runChokepointSolver(
     banRecommendations,
     candidates: top3,
   };
+}
+
+/**
+ * Measures the actual effective percentage-point shift produced by a specific Scrim-Hot / Patch-Nerf
+ * override on our side's draft probability.
+ */
+export function measureEffectiveOverrideShiftPct(
+  board: DraftBoardState,
+  data: GridAggregates,
+  allOverrides: readonly ScrimOverride[],
+  targetOverride: ScrimOverride
+): number {
+  const idx = getIndexes(data);
+  const cInfo = idx.champByName.get(targetOverride.champ);
+  if (!cInfo) return 0;
+
+  const targetKey = `${canonicalChampionKey(targetOverride.champ)}|${targetOverride.role ?? "*"}`;
+  const withoutTarget = allOverrides.filter(
+    (ov) => `${canonicalChampionKey(ov.champ)}|${ov.role ?? "*"}` !== targetKey
+  );
+
+  const ourSlots = board.c9Side === "B" ? board.bluePicks : board.redPicks;
+  const alreadyPicked = ourSlots.some(
+    (s) =>
+      s.champ === cInfo.name &&
+      (!targetOverride.role || s.role === targetOverride.role)
+  );
+
+  let evalBoard = board;
+  if (!alreadyPicked) {
+    const targetRole = targetOverride.role ?? cInfo.primaryRole;
+    const nextSlots = ourSlots.map((s) => ({ ...s }));
+    const openRoleIdx = nextSlots.findIndex((s) => !s.champ && s.role === targetRole);
+    const anyOpenIdx = openRoleIdx >= 0 ? openRoleIdx : nextSlots.findIndex((s) => !s.champ);
+    if (anyOpenIdx >= 0) {
+      nextSlots[anyOpenIdx] = {
+        ...nextSlots[anyOpenIdx],
+        champ: cInfo.name,
+        role: targetRole,
+        flex: cInfo.flexRoles.length > 1,
+      };
+      evalBoard =
+        board.c9Side === "B"
+          ? { ...board, bluePicks: nextSlots }
+          : { ...board, redPicks: nextSlots };
+    }
+  }
+
+  const withOv = computeLiveDraftWinProb(evalBoard, data, allOverrides);
+  const withoutOv = computeLiveDraftWinProb(evalBoard, data, withoutTarget);
+  return round2(withOv.c9WinPct - withoutOv.c9WinPct);
 }

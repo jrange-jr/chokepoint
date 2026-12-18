@@ -6,7 +6,7 @@ import { getChampionAvatarUrl, getItemIconUrl } from "@/lib/ddragon";
 import { RoleSigil } from "./RoleSigil";
 
 const SIZE_CLASSES = {
-  xs: "h-5 w-5 text-[8px]",
+  xs: "h-5 w-5 text-[10px]",
   sm: "h-7 w-7 text-[10px]",
   md: "h-9 w-9 text-xs",
   lg: "h-12 w-12 text-sm",
@@ -103,7 +103,7 @@ export function ItemIcon({
   if (hasError) {
     return (
       <span
-        className="inline-flex items-center rounded border border-[#262C36] bg-[#171B22] px-1 py-0.5 text-[9px] font-medium text-[#9AA4B2]"
+        className="inline-flex items-center rounded border border-[#262C36] bg-[#171B22] px-1 py-0.5 text-[10px] font-medium text-[#9AA4B2]"
         title={count ? `${name} (${count}g)` : name}
       >
         {name.split(" ")[0]}
