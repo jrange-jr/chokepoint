@@ -26,4 +26,4 @@
 
 ## 5. AI Tooling Disclosure
 - AI coding assistance was used throughout (architecture, compiler, solver, UI, and automated tests): **JetBrains Junie CLI** (upgraded from Lite to AI Ultimate; Claude Fable 5.2, High Eco, which hands routine worker calls to GPT-6 Luna) alongside **Google Antigravity** (first full-stack build pass and multi-viewport browser QA). See `AI_SHOWCASE.md`.
-- Demo walkthrough video narration is synthetic speech generated with Google Gemini TTS (`gemini-3.8-flash-tts`, prebuilt voice: `Rasalgethi`); it is not a human voice. Also disclosed in `AI_SHOWCASE.md`.
+- Demo walkthrough video narration is synthetic speech generated with Google Gemini TTS (`gemini-3.1-flash-tts-preview`, prebuilt voice: `Rasalgethi`); it is not a human voice. Also disclosed in `AI_SHOWCASE.md`.

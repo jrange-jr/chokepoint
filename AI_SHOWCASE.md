@@ -101,5 +101,5 @@ At freeze the suite is `56/56` Vitest tests in `10` files (`npm test`). These ar
 
 - **Engineering tools:** JetBrains Junie CLI (Junie Lite, then JetBrains AI Ultimate with Claude Fable 5.2 on High Eco, which hands routine worker calls to GPT-6 Luna) alongside Google Antigravity (first-pass full-stack UI build and 5-viewport Playwright/PDF QA).
 - **JetBrains IDE:** none opened locally. `.idea/runConfigurations/` contains IDE-ready launch configs scaffolded via Junie CLI for judges opening the repo in WebStorm or IntelliJ.
-- **Demo narration:** synthetic speech generated with Google Gemini TTS (`gemini-3.8-flash-tts`, prebuilt voice: `Rasalgethi`); it is not a human voice.
+- **Demo narration:** synthetic speech generated with Google Gemini TTS (`gemini-3.1-flash-tts-preview`, prebuilt voice: `Rasalgethi`); it is not a human voice.
 - **Numbers:** test count and aggregate size come from the final local verification run. Solver latency is well under `20 ms`; the exact `p50`/`p95` from that same run are in [BENCHMARK_RESULTS.md](./BENCHMARK_RESULTS.md). Usage figures come from Junie CLI's local session statistics, and audit figures from the audit session's own report.
