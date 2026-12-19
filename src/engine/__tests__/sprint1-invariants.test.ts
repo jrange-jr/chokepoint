@@ -106,6 +106,16 @@ describe("Sprint 1 engine and data invariants", () => {
     const preview = applyBranchBBanPreview(board, ["Azir", "Taliyah"]);
     expect(preview.blueBans.slice(3, 5)).toEqual(["Azir", "Taliyah"]);
     expect(preview.redBans).toEqual(board.redBans);
+    const previewResult = runChokepointSolver(preview, data);
+    expect(previewResult.candidates.length).toBeGreaterThan(0);
+    expect(
+      previewResult.candidates.every((candidate) =>
+        candidate.branchHold.startsWith("Our Phase-2 bans previewed;")
+      )
+    ).toBe(true);
+    expect(
+      previewResult.candidates.every((candidate) => !/\((TOP|JGL|MID|BOT|SUP)\)\s*\(\1\)/.test(candidate.branchBlind))
+    ).toBe(true);
 
     const series = data.showcaseSeries.find((item) => item.seriesId === "3000378");
     expect(series).toBeDefined();
@@ -114,6 +124,17 @@ describe("Sprint 1 engine and data invariants", () => {
     expect(result.banRecommendations).toEqual([]);
     expect(result.candidates.every((candidate) => candidate.branchBanTargets.length === 0)).toBe(true);
     expect(result.candidates.every((candidate) => !candidate.branchHold.includes("Ban "))).toBe(true);
+    expect(
+      result.candidates.every((candidate) =>
+        candidate.branchHold.startsWith("Phase-2 bans are complete;")
+      )
+    ).toBe(true);
+    expect(
+      result.candidates.every((candidate) => candidate.branchBlind.includes("If LYON blinds TOP →"))
+    ).toBe(true);
+    expect(
+      result.candidates.every((candidate) => !candidate.branchBlind.includes("TOP (TOP)"))
+    ).toBe(true);
   });
 
   it("keeps neutral empty slots at an exact zero baseline and ranks candidates independently of focus", () => {

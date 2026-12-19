@@ -92,6 +92,7 @@ export function ChokepointWorkspace() {
 
   const [burnedDrawerOpen, setBurnedDrawerOpen] = useState(false);
   const [poolsDrawerOpen, setPoolsDrawerOpen] = useState(false);
+  const [poolsFocusTeam, setPoolsFocusTeam] = useState<"c9" | "opp">("opp");
   const [mathDrawerOpen, setMathDrawerOpen] = useState(false);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
@@ -872,7 +873,10 @@ export function ChokepointWorkspace() {
               onMoveOffRole={handleMoveOffRole}
               onAssignOrSwapRole={handleAssignOrSwapRole}
               onHoldFlex={handleHoldFlex}
-              onOpenPoolsDrawer={() => setPoolsDrawerOpen(true)}
+              onOpenPoolsDrawer={() => {
+                setPoolsFocusTeam(board.c9Side === "B" ? "c9" : "opp");
+                setPoolsDrawerOpen(true);
+              }}
             />
           </div>
 
@@ -910,6 +914,11 @@ export function ChokepointWorkspace() {
               currentGamePickCount={currentGamePickCount}
               canPreviewBranchBBans={canPreviewBranchBBans}
               isPreviewingBranchBBans={previewTargets !== null}
+              allBansComplete={
+                boardForSolver.blueBans.filter(Boolean).length +
+                  boardForSolver.redBans.filter(Boolean).length >=
+                10
+              }
               onAdvanceLiveGame={handleAdvanceLiveGame}
               onSelectGame={handleSelectGame}
               onReopenPhase2={handleReopenPhase2}
@@ -1052,7 +1061,7 @@ export function ChokepointWorkspace() {
 
                 {/* Scrollable Full Pro Roster Portrait Grid */}
                 {filteredPickerChamps.length > 0 ? (
-                  <div className="max-h-56 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                  <div className="max-h-[190px] overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
                     {filteredPickerChamps.map((c) => (
                       <button
                         key={c.name}
@@ -1133,7 +1142,10 @@ export function ChokepointWorkspace() {
               onMoveOffRole={handleMoveOffRole}
               onAssignOrSwapRole={handleAssignOrSwapRole}
               onHoldFlex={handleHoldFlex}
-              onOpenPoolsDrawer={() => setPoolsDrawerOpen(true)}
+              onOpenPoolsDrawer={() => {
+                setPoolsFocusTeam(board.c9Side === "R" ? "c9" : "opp");
+                setPoolsDrawerOpen(true);
+              }}
             />
           </div>
         </div>
@@ -1349,6 +1361,7 @@ export function ChokepointWorkspace() {
         onImportSeries={handleImportSeries}
         onResetSafePreset={handleResetSafePreset}
         hasActiveLiveDraft={Boolean(liveSession)}
+        initialFocusTeam={poolsFocusTeam}
       />
 
       <MathSourcesDrawer

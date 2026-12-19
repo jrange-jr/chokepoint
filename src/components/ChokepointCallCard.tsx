@@ -25,6 +25,7 @@ interface ChokepointCallCardProps {
   currentGamePickCount: number;
   canPreviewBranchBBans: boolean;
   isPreviewingBranchBBans: boolean;
+  allBansComplete?: boolean;
   onAdvanceLiveGame: () => void;
   onSelectGame?: (g: number) => void;
   onReopenPhase2: () => void;
@@ -58,6 +59,7 @@ export function ChokepointCallCard({
   currentGamePickCount,
   canPreviewBranchBBans,
   isPreviewingBranchBBans,
+  allBansComplete = false,
   onAdvanceLiveGame,
   onSelectGame,
   onReopenPhase2,
@@ -285,6 +287,9 @@ export function ChokepointCallCard({
     );
   }
 
+  const phase2BansComplete =
+    allBansComplete || active.branchHold.startsWith("Phase-2 bans are complete");
+
   const riskBadgeClass =
     active.holdRisk?.kind === "P2_BAN_RISK"
       ? active.holdRisk.tier === "LOW"
@@ -396,7 +401,9 @@ export function ChokepointCallCard({
             title="Plan A: immediate response if the opponent reveals their priority pick early"
           >
             <div className="text-[10px] font-semibold uppercase tracking-wider text-[#388BFD]">
-              Branch A · If Enemy Blinds Early
+              {phase2BansComplete
+                ? "Branch A · If Enemy Picks Open Role"
+                : "Branch A · If Enemy Blinds Early"}
             </div>
             <p className="mt-0.5 text-xs leading-snug text-[#ECEFF4]">{active.branchBlind}</p>
           </div>

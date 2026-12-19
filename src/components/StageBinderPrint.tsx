@@ -415,11 +415,19 @@ function BinderSheetContent({
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded border border-slate-200 bg-slate-50 p-1.5">
-                  <div className="font-bold text-blue-900">Branch A · If Enemy Blinds Early</div>
+                  <div className="font-bold text-blue-900">
+                    {topCall.branchHold.startsWith("Phase-2 bans are complete")
+                      ? "Branch A · If Enemy Picks Open Role"
+                      : "Branch A · If Enemy Blinds Early"}
+                  </div>
                   <p className="mt-0.5 text-slate-800">{topCall.branchBlind}</p>
                 </div>
                 <div className="rounded border border-slate-200 bg-slate-50 p-1.5">
-                  <div className="font-bold text-amber-900">Branch B · If Held to Phase 2</div>
+                  <div className="font-bold text-amber-900">
+                    {topCall.branchHold.startsWith("Phase-2 bans are complete")
+                      ? "Phase-2 Counter / Pick-Order"
+                      : "Branch B · If Held to Phase 2"}
+                  </div>
                   <p className="mt-0.5 text-slate-800">{topCall.branchHold}</p>
                 </div>
               </div>

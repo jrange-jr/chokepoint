@@ -28,6 +28,7 @@ interface PoolsScrimsDrawerProps {
   onImportSeries: (label: string, games: ShowcaseGame[]) => void;
   onResetSafePreset: () => void;
   hasActiveLiveDraft?: boolean;
+  initialFocusTeam?: "c9" | "opp";
 }
 
 export function PoolsScrimsDrawer({
@@ -44,6 +45,7 @@ export function PoolsScrimsDrawer({
   onImportSeries,
   onResetSafePreset,
   hasActiveLiveDraft = false,
+  initialFocusTeam = "opp",
 }: PoolsScrimsDrawerProps) {
   const [customChamp, setCustomChamp] = useState("");
   const [customMode, setCustomMode] = useState<"HOT" | "NERF">("HOT");
@@ -54,6 +56,11 @@ export function PoolsScrimsDrawer({
   const [isUploading, setIsUploading] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [rosterMode, setRosterMode] = useState<"starters" | "all">("starters");
+  const [scoutScope, setScoutScope] = useState<"c9" | "opp">(initialFocusTeam);
+
+  useEffect(() => {
+    if (open) setScoutScope(initialFocusTeam);
+  }, [open, initialFocusTeam]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -136,18 +143,22 @@ export function PoolsScrimsDrawer({
     setUploadReport(res);
   };
 
-  // Combine opponent Phase 1 + Phase 2 bans for top repeated ban tendencies
+  const scoutTeam =
+    scoutScope === "c9" ? (c9Team ?? oppTeam) : (oppTeam ?? c9Team);
+  const isScoutingC9 = Boolean(scoutTeam && c9Team && scoutTeam.name === c9Team.name);
+
+  // Combine scouted team Phase 1 + Phase 2 bans for top repeated ban tendencies
   const oppCombinedBans = (() => {
-    if (!oppTeam) return [];
+    if (!scoutTeam) return [];
     const m = new Map<string, number>();
-    for (const b of oppTeam.phase1Bans) m.set(b.champ, (m.get(b.champ) || 0) + b.count);
-    for (const b of oppTeam.phase2Bans) m.set(b.champ, (m.get(b.champ) || 0) + b.count);
+    for (const b of scoutTeam.phase1Bans) m.set(b.champ, (m.get(b.champ) || 0) + b.count);
+    for (const b of scoutTeam.phase2Bans) m.set(b.champ, (m.get(b.champ) || 0) + b.count);
     return [...m.entries()]
       .map(([champ, count]) => ({ champ, count }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 6);
   })();
-  const pressureTendencies = oppTeam?.behavioralTendencies;
+  const pressureTendencies = scoutTeam?.behavioralTendencies;
   const g12RepeatRate = pressureTendencies?.seriesComfort.g12.repeatRate ?? null;
   const g35RepeatRate = pressureTendencies?.seriesComfort.g35.repeatRate ?? null;
   const repeatRateChange =
@@ -175,30 +186,62 @@ export function PoolsScrimsDrawer({
               Scouting, Core Items, Comfort Pools &amp; Scrim Overrides
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded border border-[#262C36] bg-[#171B22] px-2.5 py-1 text-xs font-medium text-[#9AA4B2] hover:text-[#ECEFF4]"
-          >
-            Close ✕
-          </button>
+          <div className="flex items-center gap-2">
+            {c9Team && oppTeam ? (
+              <div className="flex items-center gap-1 rounded border border-[#262C36] bg-[#0F1217] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setScoutScope("c9")}
+                  className={`rounded px-2 py-0.5 font-semibold transition-colors ${
+                    scoutScope === "c9"
+                      ? "bg-[#388BFD]/20 text-[#388BFD]"
+                      : "text-[#9AA4B2] hover:text-[#ECEFF4]"
+                  }`}
+                >
+                  {c9Team.name} ({c9Team.games}g)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScoutScope("opp")}
+                  className={`rounded px-2 py-0.5 font-semibold transition-colors ${
+                    scoutScope === "opp"
+                      ? "bg-[#E84057]/20 text-[#E84057]"
+                      : "text-[#9AA4B2] hover:text-[#ECEFF4]"
+                  }`}
+                >
+                  {oppTeam.name} ({oppTeam.games}g)
+                </button>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded border border-[#262C36] bg-[#171B22] px-2.5 py-1 text-xs font-medium text-[#9AA4B2] hover:text-[#ECEFF4]"
+            >
+              Close ✕
+            </button>
+          </div>
         </div>
 
-        {/* Opponent Repeat Tendencies & Fearless G1->G5 Shift */}
-        {oppTeam ? (
+        {/* Scouted Team Repeat Tendencies & Fearless G1->G5 Shift */}
+        {scoutTeam ? (
           <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
             {/* Top Repeated Pick/Ban Tendencies */}
             <div className="rounded border border-[#262C36] bg-[#171B22] p-3.5">
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#E84057] mb-2">
-                {oppTeam.name} Top Repeated Tendencies ({oppTeam.games}g)
+              <div
+                className={`text-xs font-semibold uppercase tracking-wider mb-2 ${
+                  isScoutingC9 ? "text-[#388BFD]" : "text-[#E84057]"
+                }`}
+              >
+                {scoutTeam.name} Top Repeated Tendencies ({scoutTeam.games}g)
               </div>
 
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9AA4B2] mb-1">
                 Repeated Picks
               </div>
               <div className="flex flex-wrap gap-1.5 mb-2.5">
-                {(oppTeam.topRepeatedPicks ?? []).slice(0, 6).map((pk) => {
-                  const pct = Math.round((pk.count / Math.max(1, oppTeam.games)) * 100);
+                {(scoutTeam.topRepeatedPicks ?? []).slice(0, 6).map((pk) => {
+                  const pct = Math.round((pk.count / Math.max(1, scoutTeam.games)) * 100);
                   return (
                     <span
                       key={`pick-${pk.champ}`}
@@ -206,7 +249,7 @@ export function PoolsScrimsDrawer({
                     >
                       <ChampionAvatar name={pk.champ} size="xs" />
                       <span>
-                        {pk.champ} <span className="text-[#9AA4B2]">({pk.count}/{oppTeam.games} · {pct}%)</span>
+                        {pk.champ} <span className="text-[#9AA4B2]">({pk.count}/{scoutTeam.games} · {pct}%)</span>
                       </span>
                     </span>
                   );
@@ -218,7 +261,7 @@ export function PoolsScrimsDrawer({
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {oppCombinedBans.map((bn) => {
-                  const pct = Math.round((bn.count / Math.max(1, oppTeam.games)) * 100);
+                  const pct = Math.round((bn.count / Math.max(1, scoutTeam.games)) * 100);
                   return (
                     <span
                       key={`ban-${bn.champ}`}
@@ -226,7 +269,7 @@ export function PoolsScrimsDrawer({
                     >
                       <ChampionAvatar name={bn.champ} size="xs" banned />
                       <span>
-                        {bn.champ} ({bn.count}/{oppTeam.games} · {pct}%)
+                        {bn.champ} ({bn.count}/{scoutTeam.games} · {pct}%)
                       </span>
                     </span>
                   );
@@ -241,7 +284,7 @@ export function PoolsScrimsDrawer({
                   Fearless Shift (Game 1 → Game 5)
                 </span>
                 <span className="text-[10px] text-[#9AA4B2]">
-                  {oppTeam.name}: G1–2 {(oppTeam.g12WinRate * 100).toFixed(0)}% · G3–5 {(oppTeam.g35WinRate * 100).toFixed(0)}% WR
+                  {scoutTeam.name}: G1–2 {(scoutTeam.g12WinRate * 100).toFixed(0)}% · G3–5 {(scoutTeam.g35WinRate * 100).toFixed(0)}% WR
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-1 text-[10px] font-semibold text-[#9AA4B2] border-b border-[#262C36] pb-1">
@@ -252,7 +295,7 @@ export function PoolsScrimsDrawer({
               </div>
               <div className="divide-y divide-[#262C36]/60 text-[11px]">
                 {(fearlessShift.byGame ?? []).map((row) => {
-                  const oppG = oppTeam.fearlessByGame?.find((x) => x.game === row.game);
+                  const oppG = scoutTeam.fearlessByGame?.find((x) => x.game === row.game);
                   return (
                     <div key={row.game} className="grid grid-cols-4 gap-1 py-1 items-center">
                       <span className="font-semibold text-[#ECEFF4]">
@@ -278,8 +321,12 @@ export function PoolsScrimsDrawer({
                 aria-label="Under-Pressure & Gold-Deficit Tendencies"
                 className="rounded border border-[#262C36] bg-[#171B22] p-3.5 md:col-span-2"
               >
-                <div className="text-xs font-semibold uppercase tracking-wider text-[#E84057]">
-                  Under-Pressure &amp; Gold-Deficit Tendencies · {oppTeam.name}
+                <div
+                  className={`text-xs font-semibold uppercase tracking-wider ${
+                    isScoutingC9 ? "text-[#388BFD]" : "text-[#E84057]"
+                  }`}
+                >
+                  Under-Pressure &amp; Gold-Deficit Tendencies · {scoutTeam.name}
                 </div>
                 <p className="mt-1 text-[11px] leading-snug text-[#ECEFF4]">
                   {pressureTendencies.goldDeficit14.trailing.games > 0

@@ -2111,10 +2111,14 @@ export function runChokepointSolver(
       }
       afterBanSafe = countOpenRoleOptions(enemyTargetRole, oppTeamName, postBanMask, idx, enemyRolePlayer);
 
-      const primaryEnemyTarget = branchBanTargets[0] ?? enemyTargetRole;
-      branchBlind = `If ${oppTeamName} blinds ${primaryEnemyTarget} (${enemyTargetRole}) → Lock ${cand.champ.name} around ${sectorLabel(c9OpeningSector)}`;
+      const blindTargetLabel = branchBanTargets[0]
+        ? `${branchBanTargets[0]} (${enemyTargetRole})`
+        : enemyTargetRole;
+      branchBlind = `If ${oppTeamName} blinds ${blindTargetLabel} → Lock ${cand.champ.name} around ${sectorLabel(c9OpeningSector)}`;
       branchHold = mayRecommendPhase2Bans
         ? `If ${oppTeamName} holds ${enemyTargetRole} to Phase 2 → Ban ${branchBanTargets.join(" + ") || `top available ${enemyTargetRole}`} to drop their ${enemyTargetRole} safe pool to ${afterBanSafe}`
+        : totalBansFilled < 10
+        ? `Our Phase-2 bans previewed; keep ${enemyTargetRole} covered with ${oppSafeCount} safe blind${oppSafeCount === 1 ? "" : "s"}`
         : `Phase-2 bans are complete; keep ${enemyTargetRole} covered with ${oppSafeCount} safe blind${oppSafeCount === 1 ? "" : "s"}`;
     }
 
