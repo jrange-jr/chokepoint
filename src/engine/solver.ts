@@ -75,7 +75,7 @@ function championReliability(champion: ChampionAggregate): number {
 }
 
 function canonicalChampionKey(name: string): string {
-  return name.trim().toLocaleLowerCase("en-US");
+  return name.trim().toLowerCase();
 }
 
 function getOverride(
@@ -83,6 +83,7 @@ function getOverride(
   champ: string,
   role: TeamRole | null | undefined
 ): ScrimOverride | undefined {
+  if (overrides.size === 0) return undefined;
   const key = canonicalChampionKey(champ);
   return (role ? overrides.get(`${key}|${role}`) : undefined) ?? overrides.get(`${key}|*`);
 }

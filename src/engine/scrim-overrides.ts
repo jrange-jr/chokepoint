@@ -11,7 +11,8 @@ export function normalizeScrimOverrides(
   input: readonly unknown[],
   champions: readonly Pick<ChampionAggregate, "name">[]
 ): ScrimOverride[] {
-  const canonicalByKey = new Map(champions.map((champion) => [champion.name.trim().toLocaleLowerCase("en-US"), champion.name]));
+  if (input.length === 0) return [];
+  const canonicalByKey = new Map(champions.map((champion) => [champion.name.trim().toLowerCase(), champion.name]));
   const overrides = new Map<string, ScrimOverride>();
   for (const raw of input) {
     if (!raw || typeof raw !== "object") continue;
@@ -22,14 +23,14 @@ export function normalizeScrimOverrides(
       !Number.isFinite(candidate.deltaPct)
     ) continue;
     if (!candidate.mode || !MODES.has(candidate.mode)) continue;
-    const champ = canonicalByKey.get(candidate.champ.trim().toLocaleLowerCase("en-US"));
+    const champ = canonicalByKey.get(candidate.champ.trim().toLowerCase());
     if (!champ) continue;
     if (candidate.role !== undefined && !ROLES.has(candidate.role)) continue;
     if (Math.abs(candidate.deltaPct) > 10) continue;
     const isNegative = candidate.mode === "NERF" || candidate.mode === "TARGET_BAN";
     const deltaPct = (isNegative ? -1 : 1) * Math.abs(candidate.deltaPct);
     const role = candidate.role;
-    const key = `${champ.toLocaleLowerCase("en-US")}|${role ?? "*"}`;
+    const key = `${champ.toLowerCase()}|${role ?? "*"}`;
     overrides.set(key, {
       champ,
       mode: candidate.mode,
