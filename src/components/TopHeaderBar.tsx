@@ -158,9 +158,9 @@ export function TopHeaderBar({
 
   return (
     <header className="w-full border-b border-[#262C36] bg-[#12161D] px-2.5 2xl:px-4 py-2 print:hidden">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 2xl:gap-2">
+      <div className="mx-auto flex max-w-[1640px] flex-wrap xl:flex-nowrap items-center justify-between gap-1.5">
         {/* Brand + Series Selector + Live Match + Game Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 2xl:gap-2">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5">
           <div className="flex items-center gap-1.5">
             <span
               title="CHOKEPOINT"
@@ -189,7 +189,7 @@ export function TopHeaderBar({
                 }
                 onSelectSeries(e.target.value);
               }}
-              className="max-w-[148px] 2xl:max-w-[220px] truncate rounded border border-[#262C36] bg-[#171B22] px-1.5 py-1 text-xs font-medium text-[#ECEFF4] focus:border-[#388BFD] focus:outline-none"
+              className="max-w-[148px] 2xl:max-w-[168px] truncate rounded border border-[#262C36] bg-[#171B22] px-1.5 py-1 text-xs font-medium text-[#ECEFF4] focus:border-[#388BFD] focus:outline-none"
             >
               {seriesList.map((s) => (
                 <option key={s.seriesId} value={s.seriesId}>
@@ -209,7 +209,7 @@ export function TopHeaderBar({
           </div>
 
           {/* Game 1-5 Pills + Burned Ledger Drawer Trigger + Live Next Game Action */}
-          <div className="flex flex-wrap items-center gap-0.5 rounded border border-[#262C36] bg-[#0F1217] p-0.5">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-0.5 rounded border border-[#262C36] bg-[#0F1217] p-0.5">
             {[1, 2, 3, 4, 5].map((g) => {
               const gameData = activeSeries?.games[g - 1];
               const isSelected = g === gameNumber;
@@ -282,13 +282,13 @@ export function TopHeaderBar({
         </div>
 
         {/* Calm Consolidated Actions: Live Sync Popover + Side Toggle + Print + Math */}
-        <div className="flex flex-wrap items-center gap-1.5 2xl:gap-2">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5">
           <div className="relative" ref={syncRef}>
             <button
               type="button"
               onClick={() => setSyncOpen((v) => !v)}
               aria-expanded={syncOpen}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2 2xl:px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2 py-1 text-xs font-medium transition-colors ${
                 bridgeStatus === "connected" || streamPlaying
                   ? "border-[#10B981]/50 bg-[#10B981]/15 text-[#34D399]"
                   : "border-[#262C36] bg-[#171B22] text-[#ECEFF4] hover:border-[#388BFD]/60"
@@ -423,7 +423,7 @@ export function TopHeaderBar({
                   ? "Historical match: Cloud9 Kia played Red Side in this game. Use + New Live Match to swap sides."
                   : "Coach Blue Side"
               }
-              className={`rounded px-1.5 2xl:px-2 py-0.5 font-medium ${
+              className={`whitespace-nowrap rounded px-1.5 2xl:px-2 py-0.5 font-medium ${
                 c9Side === "B"
                   ? "bg-[#388BFD]/20 text-[#388BFD]"
                   : sideToggleLocked
@@ -442,7 +442,7 @@ export function TopHeaderBar({
                   ? "Historical match: Cloud9 Kia played Blue Side in this game. Use + New Live Match to swap sides."
                   : "Coach Red Side"
               }
-              className={`rounded px-1.5 2xl:px-2 py-0.5 font-medium ${
+              className={`whitespace-nowrap rounded px-1.5 2xl:px-2 py-0.5 font-medium ${
                 c9Side === "R"
                   ? "bg-[#E84057]/20 text-[#E84057]"
                   : sideToggleLocked
@@ -457,7 +457,7 @@ export function TopHeaderBar({
           <button
             type="button"
             onClick={onOpenPrintCard}
-            className="whitespace-nowrap rounded border border-[#262C36] bg-[#171B22] px-2 2xl:px-2.5 py-1 text-xs font-medium text-[#ECEFF4] hover:border-[#C8AA6E]/60 hover:text-[#C8AA6E]"
+            className="whitespace-nowrap rounded border border-[#262C36] bg-[#171B22] px-2 py-1 text-xs font-medium text-[#ECEFF4] hover:border-[#C8AA6E]/60 hover:text-[#C8AA6E]"
           >
             Print Stage Card
           </button>
@@ -465,7 +465,7 @@ export function TopHeaderBar({
           <button
             type="button"
             onClick={onOpenMathDrawer}
-            className="whitespace-nowrap rounded border border-[#262C36] bg-[#171B22] px-2 2xl:px-2.5 py-1 text-xs font-medium text-[#9AA4B2] hover:text-[#ECEFF4]"
+            className="whitespace-nowrap rounded border border-[#262C36] bg-[#171B22] px-2 py-1 text-xs font-medium text-[#9AA4B2] hover:text-[#ECEFF4]"
           >
             Math &amp; Sources · {solverMs.toFixed(1)}ms
           </button>
